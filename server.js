@@ -1,0 +1,411 @@
+'use strict';
+
+/**
+ * BAL'ART PRODUCTION V2 — Serveur Unifié
+ * Express + WebSocketServer sur la même instance HTTP (endpoint /ws).
+ * Port dédié 5000 — isolation totale des ports 3000/4000.
+ */
+
+const path = require('path');
+const http = require('http');
+const express = require('express');
+const cors = require('cors');
+const compression = require('compression');
+const bcrypt = require('bcryptjs');
+const jwt = require('jsonwebtoken');
+const { WebSocketServer } = require('ws');
+
+const { initSchema, run, get, all } = require('./db');
+
+const PORT = process.env.PORT ? Number(process.env.PORT) : 5000;
+const JWT_SECRET = process.env.JWT_SECRET || 'balart-production-v2-dev-secret';
+const COMMISSION_RATE = 0.20;
+
+const app = express();
+const server = http.createServer(app);
+const wss = new WebSocketServer({ server, path: '/ws' });
+
+// --- Middlewares globaux ---
+app.use(cors());
+app.use(compression());
+app.use(express.json());
+
+// En-têtes anti-cache stricts sur TOUTES les routes.
+app.use((req, res, next) => {
+  res.set('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
+  res.set('Pragma', 'no-cache');
+  res.set('Expires', '0');
+  res.set('Surrogate-Control', 'no-store');
+  next();
+});
+
+app.use(express.static(path.join(__dirname, 'public'), { etag: false, lastModified: false, cacheControl: false }));
+
+// ===========================================================================
+// WEBSOCKET — hub temps réel unifié (chat stream, appels language, sections)
+// ===========================================================================
+const clients = new Set();
+
+wss.on('connection', (ws) => {
+  clients.add(ws);
+  ws.isAlive = true;
+
+  ws.on('pong', () => { ws.isAlive = true; });
+
+  ws.send(JSON.stringify({ type: 'welcome', message: 'Connecté au hub BAL\'ART Production', ts: Date.now() }));
+
+  ws.on('message', (raw) => {
+    let data;
+    try {
+      data = JSON.parse(raw.toString());
+    } catch (e) {
+      return ws.send(JSON.stringify({ type: 'error', message: 'JSON invalide' }));
+    }
+    handleWsMessage(ws, data);
+  });
+
+  ws.on('close', () => clients.delete(ws));
+  ws.on('error', () => clients.delete(ws));
+});
+
+// Ping périodique pour purger les connexions mortes.
+const heartbeat = setInterval(() => {
+  for (const ws of clients) {
+    if (ws.isAlive === false) {
+      clients.delete(ws);
+      ws.terminate();
+      continue;
+    }
+    ws.isAlive = false;
+    ws.ping();
+  }
+}, 30000);
+heartbeat.unref();
+
+function broadcast(payload, predicate) {
+  const msg = JSON.stringify(payload);
+  for (const ws of clients) {
+    if (ws.readyState === ws.OPEN && (!predicate || predicate(ws))) {
+      ws.send(msg);
+    }
+  }
+}
+
+function handleWsMessage(ws, data) {
+  switch (data.type) {
+    case 'chat:message': {
+      // Chat temps réel style Twitch pour l'Espace Stream Prof.
+      const payload = {
+        type: 'chat:message',
+        courseId: data.courseId || null,
+        handle: data.handle || 'anonyme',
+        text: String(data.text || '').slice(0, 500),
+        ts: Date.now(),
+      };
+      broadcast(payload);
+      break;
+    }
+    case 'language:call_request': {
+      // Déclencheur d'appel instantané vers l'Agent (BALART LANGUAGE).
+      const payload = {
+        type: 'language:call_incoming',
+        userHandle: data.userHandle || 'anonyme',
+        targetLanguage: data.targetLanguage || 'en',
+        level: data.level || 'débutant',
+        ts: Date.now(),
+      };
+      broadcast(payload);
+      ws.send(JSON.stringify({ type: 'language:call_ack', message: 'Appel envoyé aux agents disponibles', ts: Date.now() }));
+      break;
+    }
+    case 'section:added': {
+      broadcast({ type: 'section:added', section: data.section, ts: Date.now() });
+      break;
+    }
+    case 'ping': {
+      ws.send(JSON.stringify({ type: 'pong', ts: Date.now() }));
+      break;
+    }
+    default:
+      ws.send(JSON.stringify({ type: 'error', message: `Type de message inconnu: ${data.type}` }));
+  }
+}
+
+// ===========================================================================
+// API — AUTH
+// ===========================================================================
+app.post('/api/auth/register', async (req, res) => {
+  try {
+    const { handle, email, password, lang } = req.body || {};
+    if (!handle || !password) return res.status(400).json({ error: 'handle et password requis' });
+    const hash = await bcrypt.hash(password, 10);
+    const result = await run(
+      'INSERT INTO users (handle, email, password_hash, role, lang, moncash_balance) VALUES (?, ?, ?, ?, ?, ?)',
+      [handle, email || null, hash, 'user', lang || 'fr', 0]
+    );
+    const token = jwt.sign({ id: result.id, handle, role: 'user' }, JWT_SECRET, { expiresIn: '7d' });
+    res.status(201).json({ id: result.id, handle, token });
+  } catch (err) {
+    if (String(err.message).includes('UNIQUE')) {
+      return res.status(409).json({ error: 'handle ou email déjà utilisé' });
+    }
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.post('/api/auth/login', async (req, res) => {
+  try {
+    const { handle, password } = req.body || {};
+    const user = await get('SELECT * FROM users WHERE handle = ?', [handle]);
+    if (!user || !user.password_hash) return res.status(401).json({ error: 'Identifiants invalides' });
+    const ok = await bcrypt.compare(password, user.password_hash);
+    if (!ok) return res.status(401).json({ error: 'Identifiants invalides' });
+    const token = jwt.sign({ id: user.id, handle: user.handle, role: user.role }, JWT_SECRET, { expiresIn: '7d' });
+    res.json({ id: user.id, handle: user.handle, role: user.role, lang: user.lang, moncash_balance: user.moncash_balance, token });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// ===========================================================================
+// API — SANTÉ / SYSTÈME
+// ===========================================================================
+app.get('/api/health', (req, res) => {
+  res.json({ status: 'ok', service: 'balart-production-v2', port: PORT, ts: Date.now() });
+});
+
+// ===========================================================================
+// API — BALART EDUCATION (courses, enrollments, stream)
+// ===========================================================================
+app.get('/api/courses', async (req, res) => {
+  try {
+    const tier = req.query.tier;
+    const rows = tier
+      ? await all('SELECT * FROM courses WHERE tier = ? ORDER BY id DESC', [tier])
+      : await all('SELECT * FROM courses ORDER BY id DESC');
+    res.json(rows);
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.post('/api/courses', async (req, res) => {
+  try {
+    const { title, description, tier, instructor_handle, price } = req.body || {};
+    if (!title) return res.status(400).json({ error: 'title requis' });
+    const result = await run(
+      'INSERT INTO courses (title, description, tier, instructor_handle, price) VALUES (?, ?, ?, ?, ?)',
+      [title, description || '', tier || 'free', instructor_handle || 'superadmin', price || 0]
+    );
+    const course = await get('SELECT * FROM courses WHERE id = ?', [result.id]);
+    res.status(201).json(course);
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.post('/api/courses/:id/stream', async (req, res) => {
+  try {
+    const { live } = req.body || {};
+    await run('UPDATE courses SET stream_live = ? WHERE id = ?', [live ? 1 : 0, req.params.id]);
+    const course = await get('SELECT * FROM courses WHERE id = ?', [req.params.id]);
+    broadcast({ type: 'course:stream_status', courseId: course.id, live: !!course.stream_live, ts: Date.now() });
+    res.json(course);
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.post('/api/courses/:id/enroll', async (req, res) => {
+  try {
+    const { user_handle } = req.body || {};
+    if (!user_handle) return res.status(400).json({ error: 'user_handle requis' });
+    const result = await run(
+      'INSERT INTO course_enrollments (course_id, user_handle) VALUES (?, ?)',
+      [req.params.id, user_handle]
+    );
+    res.status(201).json({ id: result.id, course_id: Number(req.params.id), user_handle });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// ===========================================================================
+// API — BALART LANGUAGE (appels agent)
+// ===========================================================================
+app.post('/api/language/calls', async (req, res) => {
+  try {
+    const { user_handle, target_language, level } = req.body || {};
+    if (!user_handle || !target_language) return res.status(400).json({ error: 'user_handle et target_language requis' });
+    const result = await run(
+      'INSERT INTO language_calls (user_handle, target_language, level, status) VALUES (?, ?, ?, ?)',
+      [user_handle, target_language, level || 'débutant', 'pending']
+    );
+    broadcast({
+      type: 'language:call_incoming',
+      callId: result.id,
+      userHandle: user_handle,
+      targetLanguage: target_language,
+      level: level || 'débutant',
+      ts: Date.now(),
+    });
+    res.status(201).json({ id: result.id, user_handle, target_language, level: level || 'débutant', status: 'pending' });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.get('/api/language/calls', async (req, res) => {
+  try {
+    const rows = await all('SELECT * FROM language_calls ORDER BY id DESC');
+    res.json(rows);
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// ===========================================================================
+// API — BALART FOOD (marketplace + commission 20% MonCash)
+// ===========================================================================
+app.get('/api/food/products', async (req, res) => {
+  try {
+    const rows = await all('SELECT * FROM food_products ORDER BY id DESC');
+    res.json(rows);
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.post('/api/food/products', async (req, res) => {
+  try {
+    const { seller_handle, name, description, price, stock, image_emoji } = req.body || {};
+    if (!seller_handle || !name || price == null) {
+      return res.status(400).json({ error: 'seller_handle, name et price requis' });
+    }
+    const result = await run(
+      'INSERT INTO food_products (seller_handle, name, description, price, commission_rate, stock, image_emoji) VALUES (?, ?, ?, ?, ?, ?, ?)',
+      [seller_handle, name, description || '', price, COMMISSION_RATE, stock || 0, image_emoji || '🍽️']
+    );
+    const product = await get('SELECT * FROM food_products WHERE id = ?', [result.id]);
+    broadcast({ type: 'food:product_added', product, ts: Date.now() });
+    res.status(201).json(product);
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.post('/api/food/products/:id/purchase', async (req, res) => {
+  try {
+    const { buyer_handle, quantity } = req.body || {};
+    const qty = Number(quantity) || 1;
+    const product = await get('SELECT * FROM food_products WHERE id = ?', [req.params.id]);
+    if (!product) return res.status(404).json({ error: 'Produit introuvable' });
+    if (product.stock < qty) return res.status(409).json({ error: 'Stock insuffisant' });
+
+    const total = product.price * qty;
+    const commission = total * product.commission_rate;
+    const sellerNet = total - commission;
+
+    await run('UPDATE food_products SET stock = stock - ? WHERE id = ?', [qty, product.id]);
+    await run('UPDATE users SET moncash_balance = moncash_balance + ? WHERE handle = ?', [sellerNet, product.seller_handle]);
+
+    broadcast({
+      type: 'food:purchase',
+      productId: product.id,
+      buyer_handle,
+      quantity: qty,
+      total,
+      commission,
+      sellerNet,
+      ts: Date.now(),
+    });
+
+    res.json({ productId: product.id, buyer_handle, quantity: qty, total, commission, sellerNet });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// ===========================================================================
+// API — BALART LIVRAISON & FASHION
+// ===========================================================================
+app.post('/api/delivery/requests', async (req, res) => {
+  try {
+    const { sender_handle, origin, destination, package_desc, confidential } = req.body || {};
+    if (!sender_handle || !origin || !destination) {
+      return res.status(400).json({ error: 'sender_handle, origin et destination requis' });
+    }
+    const result = await run(
+      'INSERT INTO delivery_requests (sender_handle, origin, destination, package_desc, confidential) VALUES (?, ?, ?, ?, ?)',
+      [sender_handle, origin, destination, package_desc || '', confidential === false ? 0 : 1]
+    );
+    const reqRow = await get('SELECT * FROM delivery_requests WHERE id = ?', [result.id]);
+    res.status(201).json(reqRow);
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.get('/api/delivery/requests', async (req, res) => {
+  try {
+    const rows = await all('SELECT * FROM delivery_requests ORDER BY id DESC');
+    res.json(rows);
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// ===========================================================================
+// API — DYNAMIC SECTION ENGINE (Admin)
+// ===========================================================================
+app.get('/api/sections', async (req, res) => {
+  try {
+    const rows = await all('SELECT * FROM system_sections ORDER BY id ASC');
+    res.json(rows);
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.post('/api/sections', async (req, res) => {
+  try {
+    const { key, title, icon, content, created_by } = req.body || {};
+    if (!key || !title) return res.status(400).json({ error: 'key et title requis' });
+    const result = await run(
+      'INSERT INTO system_sections (key, title, icon, content, created_by) VALUES (?, ?, ?, ?, ?)',
+      [key, title, icon || '✨', content || '', created_by || 'superadmin']
+    );
+    const section = await get('SELECT * FROM system_sections WHERE id = ?', [result.id]);
+    broadcast({ type: 'section:added', section, ts: Date.now() });
+    res.status(201).json(section);
+  } catch (err) {
+    if (String(err.message).includes('UNIQUE')) {
+      return res.status(409).json({ error: 'Une section avec cette clé existe déjà' });
+    }
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// SPA fallback (routes front hors /api et /ws).
+app.get(/^(?!\/api|\/ws).*/, (req, res) => {
+  res.sendFile(path.join(__dirname, 'public', 'index.html'));
+});
+
+// ===========================================================================
+// BOOTSTRAP
+// ===========================================================================
+async function start() {
+  await initSchema();
+  await new Promise((resolve) => server.listen(PORT, resolve));
+  console.log(`[BAL'ART Production V2] Serveur actif sur http://localhost:${PORT} (WS: ws://localhost:${PORT}/ws)`);
+  return server;
+}
+
+if (require.main === module) {
+  start().catch((err) => {
+    console.error('[BOOT] Échec du démarrage:', err);
+    process.exit(1);
+  });
+}
+
+module.exports = { app, server, start, broadcast, PORT };

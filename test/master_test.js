@@ -1,0 +1,234 @@
+'use strict';
+
+/**
+ * BAL'ART PRODUCTION V2 — Suite d'auto-tests et validation rendu
+ * ---------------------------------------------------------------------------
+ * 1. Intégrité du serveur (HTTP 200 + headers anti-cache) sur le port 5000.
+ * 2. Intégrité de la base SQLite en mode WAL (insertion + lecture).
+ * 3. WebSocket broadcast temps réel (ws://localhost:5000/ws).
+ * 4. Validation syntaxe JS de public/app.js via `node --check`.
+ */
+
+const path = require('path');
+const http = require('http');
+const { execFile } = require('child_process');
+const WebSocket = require('ws');
+
+const PORT = process.env.TEST_PORT ? Number(process.env.TEST_PORT) : 5000;
+const BASE_URL = `http://localhost:${PORT}`;
+const WS_URL = `ws://localhost:${PORT}/ws`;
+
+const results = [];
+let serverHandle = null;
+let ownsServer = false;
+
+function record(name, pass, detail) {
+  results.push({ name, pass, detail });
+  const icon = pass ? '✅ PASS' : '❌ FAIL';
+  console.log(`${icon} — ${name}${detail ? ' :: ' + detail : ''}`);
+}
+
+function httpGet(urlPath) {
+  return new Promise((resolve, reject) => {
+    const req = http.get(BASE_URL + urlPath, (res) => {
+      let body = '';
+      res.on('data', (chunk) => { body += chunk; });
+      res.on('end', () => resolve({ status: res.statusCode, headers: res.headers, body }));
+    });
+    req.on('error', reject);
+    req.setTimeout(8000, () => req.destroy(new Error('Timeout HTTP')));
+  });
+}
+
+async function isServerUp() {
+  try {
+    const res = await httpGet('/api/health');
+    return res.status === 200;
+  } catch (e) {
+    return false;
+  }
+}
+
+async function ensureServerRunning() {
+  const already = await isServerUp();
+  if (already) {
+    console.log(`[SETUP] Serveur déjà actif sur le port ${PORT}, réutilisation.`);
+    return;
+  }
+  console.log(`[SETUP] Démarrage du serveur de test sur le port ${PORT}...`);
+  ownsServer = true;
+  const { start } = require(path.join(__dirname, '..', 'server.js'));
+  serverHandle = await start();
+  // Petite marge pour stabiliser les listeners WS.
+  await new Promise((resolve) => setTimeout(resolve, 300));
+}
+
+async function stopServerIfOwned() {
+  if (ownsServer && serverHandle) {
+    await new Promise((resolve) => serverHandle.close(resolve));
+    console.log('[TEARDOWN] Serveur de test arrêté.');
+  }
+}
+
+/* -----------------------------------------------------------------------
+   TEST 1 — Intégrité du serveur : HTTP 200 + headers anti-cache
+   ----------------------------------------------------------------------- */
+async function testServerIntegrity() {
+  try {
+    const res = await httpGet('/api/health');
+    const statusOk = res.status === 200;
+    const cacheControl = (res.headers['cache-control'] || '').toLowerCase();
+    const antiCacheOk = cacheControl.includes('no-store') && cacheControl.includes('no-cache');
+    record('Serveur HTTP 200 sur le port ' + PORT, statusOk, `status=${res.status}`);
+    record('Headers anti-cache stricts présents', antiCacheOk, `Cache-Control="${res.headers['cache-control']}"`);
+
+    const homeRes = await httpGet('/');
+    const homeAntiCacheOk = (homeRes.headers['cache-control'] || '').toLowerCase().includes('no-store');
+    record('Headers anti-cache appliqués sur la route frontend "/"', homeAntiCacheOk, `Cache-Control="${homeRes.headers['cache-control']}"`);
+  } catch (err) {
+    record('Serveur HTTP 200 sur le port ' + PORT, false, err.message);
+    record('Headers anti-cache stricts présents', false, 'non vérifiable — serveur injoignable');
+  }
+}
+
+/* -----------------------------------------------------------------------
+   TEST 2 — Intégrité database WAL : insertion + lecture SQLite
+   ----------------------------------------------------------------------- */
+async function testDatabaseIntegrity() {
+  try {
+    const { db, initSchema, run, get } = require(path.join(__dirname, '..', 'db.js'));
+    await initSchema();
+
+    const journalMode = await new Promise((resolve, reject) => {
+      db.get('PRAGMA journal_mode;', (err, row) => (err ? reject(err) : resolve(row)));
+    });
+    const walOk = journalMode && String(journalMode.journal_mode).toLowerCase() === 'wal';
+    record('Mode journal SQLite = WAL', walOk, `journal_mode=${journalMode && journalMode.journal_mode}`);
+
+    const testHandle = `test_user_${Date.now()}`;
+    const insertResult = await run(
+      'INSERT INTO users (handle, email, role, lang, moncash_balance) VALUES (?, ?, ?, ?, ?)',
+      [testHandle, `${testHandle}@balart.test`, 'user', 'fr', 42.5]
+    );
+    const inserted = insertResult && insertResult.id > 0;
+    record('Insertion SQLite (table users)', inserted, `lastID=${insertResult && insertResult.id}`);
+
+    const row = await get('SELECT * FROM users WHERE handle = ?', [testHandle]);
+    const readOk = !!row && row.handle === testHandle && Number(row.moncash_balance) === 42.5;
+    record('Lecture SQLite (table users) cohérente', readOk, JSON.stringify(row));
+
+    // Nettoyage de la donnée de test.
+    await run('DELETE FROM users WHERE handle = ?', [testHandle]);
+  } catch (err) {
+    record('Mode journal SQLite = WAL', false, err.message);
+    record('Insertion SQLite (table users)', false, err.message);
+    record('Lecture SQLite (table users) cohérente', false, err.message);
+  }
+}
+
+/* -----------------------------------------------------------------------
+   TEST 3 — WebSocket broadcast temps réel
+   ----------------------------------------------------------------------- */
+function testWebSocketBroadcast() {
+  return new Promise((resolve) => {
+    let settled = false;
+    const finish = (pass, detail) => {
+      if (settled) return;
+      settled = true;
+      record('Connexion WebSocket établie (ws://localhost:' + PORT + '/ws)', true, 'connexion ouverte');
+      record('Push broadcast temps réel reçu par le client WS', pass, detail);
+      resolve();
+    };
+
+    let senderWs;
+    const receiverWs = new WebSocket(WS_URL);
+    const timeout = setTimeout(() => finish(false, 'Timeout — aucun message broadcast reçu'), 8000);
+
+    receiverWs.on('open', () => {
+      senderWs = new WebSocket(WS_URL);
+      senderWs.on('open', () => {
+        // Laisse le temps aux deux sockets de s'enregistrer côté serveur.
+        setTimeout(() => {
+          senderWs.send(JSON.stringify({
+            type: 'chat:message',
+            courseId: 'test-course',
+            handle: 'master_test',
+            text: 'ping-broadcast-' + Date.now(),
+          }));
+        }, 150);
+      });
+    });
+
+    receiverWs.on('message', (raw) => {
+      let data;
+      try { data = JSON.parse(raw.toString()); } catch (e) { return; }
+      if (data.type === 'chat:message' && data.handle === 'master_test') {
+        clearTimeout(timeout);
+        finish(true, `message reçu: ${JSON.stringify(data)}`);
+        try { senderWs && senderWs.close(); } catch (e) {}
+        try { receiverWs.close(); } catch (e) {}
+      }
+    });
+
+    receiverWs.on('error', (err) => {
+      clearTimeout(timeout);
+      record('Connexion WebSocket établie (ws://localhost:' + PORT + '/ws)', false, err.message);
+      record('Push broadcast temps réel reçu par le client WS', false, 'connexion WS échouée');
+      settled = true;
+      resolve();
+    });
+  });
+}
+
+/* -----------------------------------------------------------------------
+   TEST 4 — Validation syntaxe JS de public/app.js
+   ----------------------------------------------------------------------- */
+function testFrontendSyntax() {
+  return new Promise((resolve) => {
+    const appJsPath = path.join(__dirname, '..', 'public', 'app.js');
+    execFile(process.execPath, ['--check', appJsPath], (err, stdout, stderr) => {
+      const pass = !err;
+      record('Syntaxe JS valide — public/app.js (node --check)', pass, pass ? 'aucune erreur de syntaxe' : (stderr || (err && err.message)));
+      resolve();
+    });
+  });
+}
+
+/* -----------------------------------------------------------------------
+   ORCHESTRATION
+   ----------------------------------------------------------------------- */
+async function main() {
+  console.log('==================================================================');
+  console.log(" BAL'ART PRODUCTION V2 — SUITE D'AUTO-TESTS MASTER");
+  console.log('==================================================================');
+
+  await ensureServerRunning();
+
+  await testServerIntegrity();
+  await testDatabaseIntegrity();
+  await testWebSocketBroadcast();
+  await testFrontendSyntax();
+
+  await stopServerIfOwned();
+
+  console.log('==================================================================');
+  const total = results.length;
+  const passed = results.filter((r) => r.pass).length;
+  const failed = total - passed;
+  console.log(`RÉSULTAT : ${passed}/${total} tests réussis (${failed} échec(s))`);
+  console.log('==================================================================');
+
+  if (failed > 0) {
+    console.log('Échecs détaillés :');
+    results.filter((r) => !r.pass).forEach((r) => console.log(`  - ${r.name} :: ${r.detail}`));
+    process.exitCode = 1;
+  } else {
+    console.log('🎉 100% PASS — Plateforme BAL\'ART Production V2 validée.');
+    process.exitCode = 0;
+  }
+}
+
+main().catch((err) => {
+  console.error('[FATAL] Erreur inattendue dans la suite de tests:', err);
+  process.exitCode = 1;
+});

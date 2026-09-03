@@ -1,0 +1,145 @@
+'use strict';
+
+/**
+ * BAL'ART PRODUCTION V2 — Database Engine
+ * SQLite3 en mode WAL (Write-Ahead Logging) pour concurrence lecture/écriture.
+ */
+
+const path = require('path');
+const sqlite3 = require('sqlite3').verbose();
+
+const DB_PATH = path.join(__dirname, 'balart.db');
+
+const db = new sqlite3.Database(DB_PATH, (err) => {
+  if (err) {
+    console.error('[DB] Échec de connexion SQLite:', err.message);
+    process.exit(1);
+  }
+});
+
+// --- Configuration WAL (Write-Ahead Logging) ---
+db.serialize(() => {
+  db.run('PRAGMA journal_mode = WAL;');
+  db.run('PRAGMA synchronous = NORMAL;');
+  db.run('PRAGMA foreign_keys = ON;');
+});
+
+/**
+ * Schéma idempotent : tables créées uniquement si absentes.
+ * Tables : users, courses, course_enrollments, language_calls,
+ *          food_products, delivery_requests, system_sections.
+ */
+const SCHEMA = `
+CREATE TABLE IF NOT EXISTS users (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  handle TEXT UNIQUE NOT NULL,
+  email TEXT UNIQUE,
+  password_hash TEXT,
+  role TEXT NOT NULL DEFAULT 'user',
+  lang TEXT NOT NULL DEFAULT 'fr',
+  moncash_balance REAL NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+CREATE TABLE IF NOT EXISTS courses (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  title TEXT NOT NULL,
+  description TEXT,
+  tier TEXT NOT NULL DEFAULT 'free', -- 'free' | 'premium'
+  instructor_handle TEXT,
+  price REAL NOT NULL DEFAULT 0,
+  stream_live INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+CREATE TABLE IF NOT EXISTS course_enrollments (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  course_id INTEGER NOT NULL,
+  user_handle TEXT NOT NULL,
+  progress REAL NOT NULL DEFAULT 0,
+  enrolled_at TEXT NOT NULL DEFAULT (datetime('now')),
+  FOREIGN KEY (course_id) REFERENCES courses(id)
+);
+
+CREATE TABLE IF NOT EXISTS language_calls (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  user_handle TEXT NOT NULL,
+  target_language TEXT NOT NULL,
+  level TEXT,
+  status TEXT NOT NULL DEFAULT 'pending', -- 'pending' | 'active' | 'completed' | 'cancelled'
+  agent_handle TEXT,
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+CREATE TABLE IF NOT EXISTS food_products (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  seller_handle TEXT NOT NULL,
+  name TEXT NOT NULL,
+  description TEXT,
+  price REAL NOT NULL,
+  commission_rate REAL NOT NULL DEFAULT 0.20,
+  stock INTEGER NOT NULL DEFAULT 0,
+  image_emoji TEXT DEFAULT '🍽️',
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+CREATE TABLE IF NOT EXISTS delivery_requests (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  sender_handle TEXT NOT NULL,
+  origin TEXT NOT NULL,
+  destination TEXT NOT NULL,
+  package_desc TEXT,
+  confidential INTEGER NOT NULL DEFAULT 1,
+  status TEXT NOT NULL DEFAULT 'requested',
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+CREATE TABLE IF NOT EXISTS system_sections (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  key TEXT UNIQUE NOT NULL,
+  title TEXT NOT NULL,
+  icon TEXT DEFAULT '✨',
+  content TEXT,
+  created_by TEXT,
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+`;
+
+function initSchema() {
+  return new Promise((resolve, reject) => {
+    db.exec(SCHEMA, (err) => {
+      if (err) return reject(err);
+      resolve();
+    });
+  });
+}
+
+// --- Helpers Promise-based ---
+function run(sql, params = []) {
+  return new Promise((resolve, reject) => {
+    db.run(sql, params, function (err) {
+      if (err) return reject(err);
+      resolve({ id: this.lastID, changes: this.changes });
+    });
+  });
+}
+
+function get(sql, params = []) {
+  return new Promise((resolve, reject) => {
+    db.get(sql, params, (err, row) => {
+      if (err) return reject(err);
+      resolve(row);
+    });
+  });
+}
+
+function all(sql, params = []) {
+  return new Promise((resolve, reject) => {
+    db.all(sql, params, (err, rows) => {
+      if (err) return reject(err);
+      resolve(rows);
+    });
+  });
+}
+
+module.exports = { db, initSchema, run, get, all, DB_PATH };

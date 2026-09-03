@@ -1,0 +1,20 @@
+{
+  "name": "balart-production-v2",
+  "version": "2.0.0",
+  "description": "BAL'ART PRODUCTION - Plateforme unifiée (Education, Language, Food, Livraison, Fashion) - Clean Rewrite V2",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js",
+    "test": "node test/master_test.js"
+  },
+  "license": "UNLICENSED",
+  "dependencies": {
+    "express": "^4.19.2",
+    "ws": "^8.18.0",
+    "sqlite3": "^5.1.7",
+    "bcryptjs": "^2.4.3",
+    "jsonwebtoken": "^9.0.2",
+    "cors": "^2.8.5",
+    "compression": "^1.7.4"
+  }
+}

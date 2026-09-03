@@ -1,0 +1,79 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta http-equiv="Cache-Control" content="no-store, no-cache, must-revalidate" />
+  <meta http-equiv="Pragma" content="no-cache" />
+  <meta http-equiv="Expires" content="0" />
+  <title>BAL'ART Production</title>
+  <link id="favicon" rel="icon" type="image/svg+xml" href="" />
+  <link rel="stylesheet" href="styles.css?v=2" />
+</head>
+<body>
+
+  <!-- Modal d'authentification : neutralisée par défaut (accès développement sans friction) -->
+  <div id="authModal" class="auth-modal" style="display: none !important;">
+    <div class="auth-modal-box">
+      <h2>Connexion</h2>
+      <p>Accès désactivé en mode développement (SuperAdmin actif).</p>
+      <button id="authModalClose">Fermer</button>
+    </div>
+  </div>
+
+  <!-- TopBar -->
+  <header id="topBar" class="topbar">
+    <div class="topbar-left">
+      <div id="navLogo" class="nav-logo"></div>
+      <span class="brand-title">BAL'ART <span class="brand-sub">Production</span></span>
+    </div>
+    <nav id="mainNav" class="main-nav"></nav>
+    <div class="topbar-right">
+      <select id="langSelect" class="lang-select">
+        <option value="fr">FR</option>
+        <option value="en">EN</option>
+        <option value="ht">HT (Kreyòl)</option>
+        <option value="es">ES</option>
+      </select>
+      <div class="moncash-pill" title="Solde MonCash">
+        <span class="moncash-icon">💰</span>
+        <span id="moncashBalance">500.00</span> <span class="moncash-unit">HTG</span>
+      </div>
+      <div class="user-pill">
+        <span class="user-role-badge" id="userRoleBadge">superadmin</span>
+        <span id="userHandle">superadmin</span>
+      </div>
+    </div>
+  </header>
+
+  <!-- Contenu principal -->
+  <main id="app" class="app-shell">
+    <section id="view-home" class="view active"></section>
+    <section id="view-education" class="view"></section>
+    <section id="view-language" class="view"></section>
+    <section id="view-food" class="view"></section>
+    <section id="view-delivery" class="view"></section>
+    <section id="view-fashion" class="view"></section>
+    <section id="view-admin" class="view"></section>
+    <div id="dynamicSections"></div>
+  </main>
+
+  <!-- Widget 3D flottant -->
+  <div id="floatingWidget" class="floating-widget" title="Contactez-nous">
+    <div class="floating-sphere">
+      <div id="widgetLogo" class="widget-logo"></div>
+    </div>
+    <div id="widgetPanel" class="widget-panel" hidden>
+      <h3>Contactez BAL'ART Production</h3>
+      <p>Une question ? Un projet ? Écrivez-nous.</p>
+      <textarea id="widgetMessage" placeholder="Votre message..."></textarea>
+      <button id="widgetSend">Envoyer</button>
+      <div id="widgetStatus" class="widget-status"></div>
+    </div>
+  </div>
+
+  <div id="toastContainer" class="toast-container"></div>
+
+  <script src="app.js?v=2"></script>
+</body>
+</html>
