@@ -12,12 +12,42 @@
 </head>
 <body>
 
-  <!-- Modal d'authentification : neutralisée par défaut (accès développement sans friction) -->
-  <div id="authModal" class="auth-modal" style="display: none !important;">
-    <div class="auth-modal-box">
-      <h2>Connexion</h2>
-      <p>Accès désactivé en mode développement (SuperAdmin actif).</p>
-      <button id="authModalClose">Fermer</button>
+  <!-- Modal d'authentification -->
+  <div id="authModal" class="auth-modal" hidden>
+    <div id="authModalBackdrop" class="auth-modal-backdrop"></div>
+    <div class="auth-modal-box" role="dialog" aria-modal="true" aria-labelledby="authModalTitle">
+      <button id="authModalClose" class="auth-modal-close" aria-label="Fermer">✕</button>
+      <div id="authModalLogo" class="auth-modal-logo"></div>
+      <h2 id="authModalTitle">Connexion</h2>
+
+      <div class="auth-toggle">
+        <button type="button" class="auth-toggle-btn active" data-mode="login">Connexion</button>
+        <button type="button" class="auth-toggle-btn" data-mode="register">Inscription</button>
+      </div>
+
+      <form id="authForm" class="stack">
+        <label class="auth-field">Handle
+          <input type="text" id="authHandle" name="handle" placeholder="ex : superadmin" required autocomplete="username" />
+        </label>
+        <label id="authEmailWrap" class="auth-field" hidden>Email (optionnel)
+          <input type="email" id="authEmail" name="email" placeholder="vous@exemple.com" autocomplete="email" />
+        </label>
+        <label class="auth-field">Mot de passe
+          <input type="password" id="authPassword" name="password" placeholder="••••••••" required autocomplete="current-password" />
+        </label>
+        <div id="authError" class="auth-error" hidden></div>
+        <button type="submit" class="primary" id="authSubmitBtn">Se connecter</button>
+      </form>
+
+      <details class="auth-demo-hint">
+        <summary>Comptes de démonstration</summary>
+        <ul>
+          <li><b>superadmin</b> — EmpireEngine2026!</li>
+          <li><b>prof_jean</b> — PassProf2026!</li>
+          <li><b>etudiant_mika</b> — PassUser2026!</li>
+          <li><b>chef_bonnet</b> — PassFood2026!</li>
+        </ul>
+      </details>
     </div>
   </div>
 
@@ -35,14 +65,16 @@
         <option value="ht">HT (Kreyòl)</option>
         <option value="es">ES</option>
       </select>
-      <div class="moncash-pill" title="Solde MonCash">
+      <div class="moncash-pill" id="moncashPill" title="Solde MonCash" hidden>
         <span class="moncash-icon">💰</span>
-        <span id="moncashBalance">500.00</span> <span class="moncash-unit">HTG</span>
+        <span id="moncashBalance">0.00</span> <span class="moncash-unit">HTG</span>
       </div>
-      <div class="user-pill">
-        <span class="user-role-badge" id="userRoleBadge">superadmin</span>
-        <span id="userHandle">superadmin</span>
+      <div class="user-pill" id="userPill" hidden>
+        <span class="user-role-badge" id="userRoleBadge"></span>
+        <span id="userHandle"></span>
+        <button class="ghost small" id="logoutBtn">Déconnexion</button>
       </div>
+      <button class="primary" id="loginBtn">Se connecter</button>
     </div>
   </header>
 

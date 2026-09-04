@@ -19,8 +19,8 @@ const BASE_URL = `http://localhost:${PORT}`;
 const WS_URL = `ws://localhost:${PORT}/ws`;
 
 const results = [];
-let serverHandle = null;
 let ownsServer = false;
+let serverModule = null;
 
 function record(name, pass, detail) {
   results.push({ name, pass, detail });
@@ -57,15 +57,15 @@ async function ensureServerRunning() {
   }
   console.log(`[SETUP] Démarrage du serveur de test sur le port ${PORT}...`);
   ownsServer = true;
-  const { start } = require(path.join(__dirname, '..', 'server.js'));
-  serverHandle = await start();
+  serverModule = require(path.join(__dirname, '..', 'server.js'));
+  await serverModule.start();
   // Petite marge pour stabiliser les listeners WS.
   await new Promise((resolve) => setTimeout(resolve, 300));
 }
 
 async function stopServerIfOwned() {
-  if (ownsServer && serverHandle) {
-    await new Promise((resolve) => serverHandle.close(resolve));
+  if (ownsServer && serverModule) {
+    await serverModule.stop();
     console.log('[TEARDOWN] Serveur de test arrêté.');
   }
 }

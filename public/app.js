@@ -5,14 +5,35 @@
    ============================================================================ */
 
 /* ---------------------------------------------------------------------------
-   0. SESSION SUPERADMIN IMMÉDIATE (accès développement sans friction)
+   0. SESSION — authentification réelle (aucun utilisateur par défaut)
    --------------------------------------------------------------------------- */
-window.currentUser = {
-  handle: 'superadmin',
-  role: 'superadmin',
-  lang: 'fr',
-  moncash_balance: 500.00,
-};
+window.currentUser = null;
+
+const SESSION_KEY = 'balart_session_v2';
+
+function saveSession(user, token) {
+  window.currentUser = user;
+  try { localStorage.setItem(SESSION_KEY, JSON.stringify({ user, token })); } catch (e) { /* stockage indisponible */ }
+}
+
+function clearSession() {
+  window.currentUser = null;
+  try { localStorage.removeItem(SESSION_KEY); } catch (e) { /* stockage indisponible */ }
+}
+
+function loadStoredSession() {
+  try {
+    const raw = localStorage.getItem(SESSION_KEY);
+    return raw ? JSON.parse(raw) : null;
+  } catch (e) {
+    return null;
+  }
+}
+
+function authToken() {
+  const stored = loadStoredSession();
+  return stored ? stored.token : null;
+}
 
 const state = {
   courses: [],
@@ -89,13 +110,25 @@ function toast(message, type) {
 }
 
 async function api(path, options) {
-  const opts = Object.assign({ headers: { 'Content-Type': 'application/json' } }, options || {});
+  const opts = Object.assign({}, options || {});
+  opts.headers = Object.assign({ 'Content-Type': 'application/json' }, options && options.headers);
+  const token = authToken();
+  if (token) opts.headers['Authorization'] = `Bearer ${token}`;
   if (opts.body && typeof opts.body !== 'string') opts.body = JSON.stringify(opts.body);
   const res = await fetch(path, opts);
   let data = null;
   try { data = await res.json(); } catch (e) { /* no body */ }
   if (!res.ok) throw new Error((data && data.error) || `Erreur HTTP ${res.status}`);
   return data;
+}
+
+function requireAuth() {
+  if (!window.currentUser) {
+    toast('Veuillez vous connecter pour continuer', 'error');
+    openAuthModal('login');
+    return false;
+  }
+  return true;
 }
 
 /* ---------------------------------------------------------------------------
@@ -130,22 +163,129 @@ function initTopBar() {
     switchView(btn.dataset.view);
   });
 
-  qs('#userHandle').textContent = window.currentUser.handle;
-  qs('#userRoleBadge').textContent = window.currentUser.role;
-  qs('#moncashBalance').textContent = Number(window.currentUser.moncash_balance).toFixed(2);
-
   const langSelect = qs('#langSelect');
-  langSelect.value = window.currentUser.lang;
   langSelect.addEventListener('change', () => {
-    window.currentUser.lang = langSelect.value;
+    if (window.currentUser) window.currentUser.lang = langSelect.value;
     toast(`Langue changée : ${langSelect.value.toUpperCase()}`, 'success');
   });
 
-  // Modal d'authentification neutralisée en permanence (mode développement).
-  const authModal = qs('#authModal');
-  if (authModal) authModal.style.setProperty('display', 'none', 'important');
-  const closeBtn = qs('#authModalClose');
-  if (closeBtn) closeBtn.addEventListener('click', () => authModal.style.setProperty('display', 'none', 'important'));
+  qs('#loginBtn').addEventListener('click', () => openAuthModal('login'));
+  qs('#logoutBtn').addEventListener('click', doLogout);
+
+  refreshTopBar();
+}
+
+/** Met à jour uniquement les éléments dépendant de l'état de session (appelé
+ *  après login/logout/restauration), sans ré-attacher les écouteurs. */
+function refreshTopBar() {
+  const loggedIn = !!window.currentUser;
+  qs('#loginBtn').hidden = loggedIn;
+  qs('#userPill').hidden = !loggedIn;
+  qs('#moncashPill').hidden = !loggedIn;
+
+  if (loggedIn) {
+    qs('#userHandle').textContent = window.currentUser.handle;
+    qs('#userRoleBadge').textContent = window.currentUser.role;
+    qs('#moncashBalance').textContent = Number(window.currentUser.moncash_balance || 0).toFixed(2);
+    qs('#langSelect').value = window.currentUser.lang || 'fr';
+  }
+
+  const adminNavBtn = qs('#mainNav button[data-view="admin"]');
+  if (adminNavBtn) adminNavBtn.hidden = !(window.currentUser && window.currentUser.role === 'superadmin');
+
+  // Si la vue Admin est active mais l'utilisateur n'est plus superadmin, retour à l'accueil.
+  if (state.activeView === 'admin' && !(window.currentUser && window.currentUser.role === 'superadmin')) {
+    switchView('home');
+  }
+}
+
+function doLogout() {
+  clearSession();
+  refreshTopBar();
+  toast('Déconnexion réussie', 'success');
+  switchView('home');
+}
+
+/* ---------------------------------------------------------------------------
+   3bis. MODAL D'AUTHENTIFICATION (Connexion / Inscription)
+   ------------------------------------------------------------------------- */
+let authMode = 'login';
+
+function initAuthModal() {
+  qs('#authModalLogo').innerHTML = renderLogo(56);
+
+  qs('#authModalClose').addEventListener('click', closeAuthModal);
+  qs('#authModalBackdrop').addEventListener('click', closeAuthModal);
+
+  qsa('.auth-toggle-btn').forEach((btn) => btn.addEventListener('click', () => {
+    authMode = btn.dataset.mode;
+    updateAuthModalMode();
+  }));
+
+  qs('#authForm').addEventListener('submit', handleAuthSubmit);
+}
+
+function openAuthModal(mode) {
+  authMode = mode || 'login';
+  updateAuthModalMode();
+  qs('#authError').hidden = true;
+  qs('#authModal').hidden = false;
+  qs('#authHandle').focus();
+}
+
+function closeAuthModal() {
+  qs('#authModal').hidden = true;
+}
+
+function updateAuthModalMode() {
+  qsa('.auth-toggle-btn').forEach((b) => b.classList.toggle('active', b.dataset.mode === authMode));
+  qs('#authModalTitle').textContent = authMode === 'login' ? 'Connexion' : 'Inscription';
+  qs('#authSubmitBtn').textContent = authMode === 'login' ? 'Se connecter' : "S'inscrire";
+  qs('#authEmailWrap').hidden = authMode === 'login';
+  qs('#authPassword').setAttribute('autocomplete', authMode === 'login' ? 'current-password' : 'new-password');
+}
+
+async function handleAuthSubmit(e) {
+  e.preventDefault();
+  const handle = qs('#authHandle').value.trim();
+  const password = qs('#authPassword').value;
+  const email = qs('#authEmail').value.trim();
+  const errorBox = qs('#authError');
+  errorBox.hidden = true;
+
+  try {
+    const data = authMode === 'login'
+      ? await api('/api/auth/login', { method: 'POST', body: { handle, password } })
+      : await api('/api/auth/register', { method: 'POST', body: { handle, password, email: email || undefined } });
+
+    saveSession({
+      id: data.id,
+      handle: data.handle,
+      role: data.role || 'user',
+      lang: data.lang || 'fr',
+      moncash_balance: data.moncash_balance || 0,
+    }, data.token);
+
+    qs('#authForm').reset();
+    closeAuthModal();
+    refreshTopBar();
+    renderActiveView();
+    toast(`Bienvenue, ${window.currentUser.handle} !`, 'success');
+  } catch (err) {
+    errorBox.textContent = err.message;
+    errorBox.hidden = false;
+  }
+}
+
+async function restoreSession() {
+  const stored = loadStoredSession();
+  if (!stored || !stored.token) return;
+  try {
+    const me = await api('/api/auth/me');
+    saveSession(me, stored.token);
+  } catch (e) {
+    clearSession();
+  }
 }
 
 function switchView(viewKey) {
@@ -253,6 +393,7 @@ function renderCourseList(container, tier) {
 }
 
 async function createCourseFlow() {
+  if (!requireAuth()) return;
   const title = prompt("Titre du cours :");
   if (!title) return;
   const tier = confirm('OK = Premium, Annuler = Free') ? 'premium' : 'free';
@@ -268,6 +409,7 @@ async function createCourseFlow() {
 }
 
 async function enrollCourse(courseId) {
+  if (!requireAuth()) return;
   try {
     await api(`/api/courses/${courseId}/enroll`, { method: 'POST', body: { user_handle: window.currentUser.handle } });
     toast('Inscription réussie !', 'success');
@@ -318,6 +460,7 @@ function renderStreamSpace(container) {
 }
 
 function sendChatMessage() {
+  if (!requireAuth()) return;
   const input = qs('#chatInput');
   const text = input.value.trim();
   if (!text) return;
@@ -373,6 +516,7 @@ function renderLanguage() {
 
   qs('#langExamForm').addEventListener('submit', async (e) => {
     e.preventDefault();
+    if (!requireAuth()) return;
     const form = new FormData(e.target);
     try {
       const call = await api('/api/language/calls', {
@@ -447,6 +591,7 @@ function renderFoodProductList() {
 }
 
 async function sellProductFlow() {
+  if (!requireAuth()) return;
   const name = prompt('Nom du produit :');
   if (!name) return;
   const price = Number(prompt('Prix (HTG) :', '10') || 0);
@@ -465,6 +610,7 @@ async function sellProductFlow() {
 }
 
 async function buyProduct(id) {
+  if (!requireAuth()) return;
   try {
     const result = await api(`/api/food/products/${id}/purchase`, { method: 'POST', body: { buyer_handle: window.currentUser.handle, quantity: 1 } });
     toast(`Achat effectué — commission plateforme : ${result.commission.toFixed(2)} HTG`, 'success');
@@ -505,6 +651,7 @@ function renderDelivery() {
 
   qs('#deliveryForm').addEventListener('submit', async (e) => {
     e.preventDefault();
+    if (!requireAuth()) return;
     const form = new FormData(e.target);
     try {
       const reqRow = await api('/api/delivery/requests', {
@@ -575,21 +722,102 @@ async function loadSections() {
   try { state.sections = await api('/api/sections'); } catch (e) { state.sections = []; }
 }
 
-function renderAdmin() {
+const ROLE_OPTIONS = ['superadmin', 'teacher', 'student', 'vendor', 'user'];
+
+async function renderAdmin() {
   const el = qs('#view-admin');
+
+  if (!window.currentUser || window.currentUser.role !== 'superadmin') {
+    el.innerHTML = '<div class="empty-state">🔒 Accès réservé au SuperAdmin. Connectez-vous avec un compte autorisé.</div>';
+    return;
+  }
+
   el.innerHTML = `
     <div class="section-header">
       <h2>🛠️ Panneau Admin</h2>
       <button class="primary" id="addSectionBtn">+ Ajouter une section</button>
     </div>
     <p><small>SuperAdmin : ${esc(window.currentUser.handle)} — étendez l'interface dynamiquement sans redéploiement.</small></p>
+
+    <div class="card">
+      <h3>👥 Utilisateurs enregistrés</h3>
+      <div id="usersTableWrap" class="table-scroll"><div class="empty-state">Chargement...</div></div>
+    </div>
+
     <div id="dynamicSectionsAdminList"></div>
   `;
   qs('#addSectionBtn').addEventListener('click', addSectionFlow);
   renderDynamicSectionsEverywhere();
+  await loadAndRenderUsers();
+}
+
+async function loadAndRenderUsers() {
+  const wrap = qs('#usersTableWrap');
+  if (!wrap) return;
+  try {
+    const users = await api('/api/users');
+    wrap.innerHTML = `
+      <table class="users-table">
+        <thead>
+          <tr><th>Handle</th><th>Email</th><th>Rôle</th><th>Solde MonCash</th><th>Actions</th></tr>
+        </thead>
+        <tbody>
+          ${users.map((u) => `
+            <tr>
+              <td>${esc(u.handle)}</td>
+              <td>${esc(u.email || '—')}</td>
+              <td>
+                <select class="role-select" data-handle="${esc(u.handle)}">
+                  ${ROLE_OPTIONS.map((r) => `<option value="${r}" ${r === u.role ? 'selected' : ''}>${r}</option>`).join('')}
+                </select>
+              </td>
+              <td>${Number(u.moncash_balance).toFixed(2)} HTG</td>
+              <td>
+                <button class="ghost small" data-save-role="${esc(u.handle)}">Enregistrer</button>
+                <button class="danger" data-delete-user="${esc(u.handle)}" ${u.handle === 'superadmin' ? 'disabled title="Compte protégé"' : ''}>Supprimer</button>
+              </td>
+            </tr>
+          `).join('')}
+        </tbody>
+      </table>
+    `;
+    qsa('[data-save-role]', wrap).forEach((btn) => btn.addEventListener('click', () => updateUserRole(btn.dataset.saveRole)));
+    qsa('[data-delete-user]', wrap).forEach((btn) => btn.addEventListener('click', () => deleteUser(btn.dataset.deleteUser)));
+  } catch (e) {
+    wrap.innerHTML = `<div class="empty-state">Erreur de chargement : ${esc(e.message)}</div>`;
+  }
+}
+
+async function updateUserRole(handle) {
+  const wrap = qs('#usersTableWrap');
+  const select = wrap && wrap.querySelector(`.role-select[data-handle="${CSS.escape(handle)}"]`);
+  if (!select) return;
+  const role = select.value;
+  try {
+    await api(`/api/users/${encodeURIComponent(handle)}/role`, { method: 'PUT', body: { role } });
+    toast(`Rôle de ${handle} mis à jour : ${role}`, 'success');
+    if (window.currentUser.handle === handle) {
+      window.currentUser.role = role;
+      refreshTopBar();
+    }
+  } catch (e) {
+    toast(e.message, 'error');
+  }
+}
+
+async function deleteUser(handle) {
+  if (!confirm(`Supprimer le compte "${handle}" ?`)) return;
+  try {
+    await api(`/api/users/${encodeURIComponent(handle)}`, { method: 'DELETE' });
+    toast(`Utilisateur ${handle} supprimé`, 'success');
+    await loadAndRenderUsers();
+  } catch (e) {
+    toast(e.message, 'error');
+  }
 }
 
 async function addSectionFlow() {
+  if (!requireAuth()) return;
   const title = prompt('Titre de la nouvelle section :');
   if (!title) return;
   const key = title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/(^-|-$)/g, '') || `section-${Date.now()}`;
@@ -663,8 +891,26 @@ function handleWsMessage(data) {
       appendChatMessage(data);
       break;
     case 'language:call_incoming':
-      if (window.currentUser.role === 'superadmin') {
+      if (window.currentUser && window.currentUser.role === 'superadmin') {
         toast(`📞 Appel entrant : ${data.userHandle || data.user_handle} → ${data.targetLanguage || data.target_language}`, 'success');
+      }
+      break;
+    case 'user:role_updated':
+      if (window.currentUser && window.currentUser.handle === data.handle) {
+        window.currentUser.role = data.role;
+        refreshTopBar();
+        toast(`Votre rôle a été mis à jour : ${data.role}`, 'success');
+      }
+      if (state.activeView === 'admin') loadAndRenderUsers();
+      break;
+    case 'user:deleted':
+      if (window.currentUser && window.currentUser.handle === data.handle) {
+        clearSession();
+        refreshTopBar();
+        switchView('home');
+        toast('Votre compte a été supprimé par un administrateur', 'error');
+      } else if (state.activeView === 'admin') {
+        loadAndRenderUsers();
       }
       break;
     case 'language:call_ack':
@@ -702,6 +948,7 @@ function initFloatingWidget() {
   sphere.addEventListener('click', () => { panel.hidden = !panel.hidden; });
 
   qs('#widgetSend').addEventListener('click', () => {
+    if (!requireAuth()) return;
     const textarea = qs('#widgetMessage');
     const text = textarea.value.trim();
     if (!text) return;
@@ -717,8 +964,12 @@ function initFloatingWidget() {
    ------------------------------------------------------------------------- */
 async function bootstrap() {
   initTopBar();
+  initAuthModal();
   initFloatingWidget();
   connectWebSocket();
+
+  await restoreSession();
+  refreshTopBar();
 
   await Promise.all([loadCourses(), loadFoodProducts(), loadDeliveryRequests(), loadSections()]);
 

@@ -106,22 +106,98 @@ html, body {
   letter-spacing: 0.5px;
 }
 
-/* ---------- Auth modal (neutralisée) ---------- */
+/* ---------- Auth modal ---------- */
 .auth-modal {
   position: fixed;
   inset: 0;
-  background: rgba(0,0,0,0.5);
   z-index: 9999;
+  display: flex;
   align-items: center;
   justify-content: center;
+  padding: 20px;
+}
+.auth-modal[hidden] { display: none; }
+.auth-modal-backdrop {
+  position: absolute;
+  inset: 0;
+  background: rgba(15, 18, 32, 0.55);
+  backdrop-filter: blur(3px);
 }
 .auth-modal-box {
-  background: white;
-  padding: 28px;
+  position: relative;
+  z-index: 1;
+  background: var(--card);
+  padding: 32px 28px 24px;
   border-radius: var(--radius);
-  max-width: 360px;
+  width: 100%;
+  max-width: 380px;
+  max-height: 90vh;
+  overflow-y: auto;
   text-align: center;
+  box-shadow: var(--shadow-lg);
+  border-top: 5px solid var(--blue);
 }
+.auth-modal-logo { width: 56px; height: 56px; margin: 0 auto 8px; }
+.auth-modal-box h2 { margin: 0 0 16px; font-size: 1.3rem; }
+.auth-modal-close {
+  position: absolute;
+  top: 10px;
+  right: 12px;
+  border: none;
+  background: transparent;
+  font-size: 1.1rem;
+  cursor: pointer;
+  color: var(--muted);
+  line-height: 1;
+  padding: 4px;
+}
+.auth-modal-close:hover { color: var(--ink); }
+
+.auth-toggle {
+  display: flex;
+  background: #eef1fb;
+  border-radius: 999px;
+  padding: 4px;
+  margin-bottom: 18px;
+  gap: 4px;
+}
+.auth-toggle-btn {
+  flex: 1;
+  border: none;
+  background: transparent;
+  padding: 8px 10px;
+  border-radius: 999px;
+  font-weight: 700;
+  font-size: 0.82rem;
+  cursor: pointer;
+  color: var(--muted);
+  transition: all 0.15s ease;
+}
+.auth-toggle-btn.active { background: var(--blue); color: white; box-shadow: 0 4px 10px rgba(30,95,191,0.35); }
+
+.auth-field {
+  display: block;
+  text-align: left;
+  font-size: 0.8rem;
+  font-weight: 700;
+  color: var(--muted);
+}
+.auth-field input { margin-top: 6px; }
+.auth-error {
+  background: #fdeceb;
+  color: #c0392b;
+  border: 1px solid #f3b7b0;
+  border-radius: 8px;
+  padding: 8px 10px;
+  font-size: 0.82rem;
+  text-align: left;
+}
+#authSubmitBtn { width: 100%; margin-top: 4px; }
+
+.auth-demo-hint { margin-top: 18px; text-align: left; font-size: 0.78rem; color: var(--muted); }
+.auth-demo-hint summary { cursor: pointer; font-weight: 700; color: var(--blue); }
+.auth-demo-hint ul { margin: 8px 0 0; padding-left: 18px; }
+.auth-demo-hint li { margin-bottom: 3px; }
 
 /* ---------- App shell / views ---------- */
 .app-shell { padding: 24px; max-width: 1180px; margin: 0 auto 120px; }
@@ -157,6 +233,12 @@ html, body {
   transition: transform 0.15s ease, box-shadow 0.15s ease;
 }
 .module-card:hover { transform: translateY(-4px); box-shadow: var(--shadow); }
+.module-card { border-top: 4px solid var(--border); }
+.module-card:nth-child(5n+1) { border-top-color: var(--blue); }
+.module-card:nth-child(5n+2) { border-top-color: var(--pink); }
+.module-card:nth-child(5n+3) { border-top-color: var(--teal); }
+.module-card:nth-child(5n+4) { border-top-color: var(--purple); }
+.module-card:nth-child(5n+5) { border-top-color: var(--yellow); }
 .module-card .icon { font-size: 2rem; margin-bottom: 8px; display: block; }
 .module-card h3 { margin: 0 0 6px; font-size: 1.05rem; }
 .module-card p { margin: 0; color: var(--muted); font-size: 0.85rem; }
@@ -233,6 +315,7 @@ button.ghost {
   font-weight: 600;
 }
 button.danger { background: #e63946; color: white; border: none; padding: 8px 14px; border-radius: 8px; cursor: pointer; }
+button.ghost.small { padding: 5px 10px; font-size: 0.75rem; border-radius: 999px; }
 
 /* ---------- Chat stream (Twitch-like) ---------- */
 .stream-layout { display: grid; grid-template-columns: 2fr 1fr; gap: 16px; }
@@ -256,7 +339,9 @@ button.danger { background: #e63946; color: white; border: none; padding: 8px 14
 .chat-input-row { display: flex; border-top: 1px solid var(--border); padding: 8px; gap: 6px; }
 .chat-input-row input { flex: 1; }
 
-/* ---------- Floating 3D widget ---------- */
+/* ---------- Floating 3D widget ----------
+   Ancré en bas à droite, z-index inférieur à .auth-modal (9999) afin de ne
+   jamais recouvrir le formulaire de connexion. */
 .floating-widget { position: fixed; bottom: 24px; right: 24px; z-index: 500; display: flex; flex-direction: column; align-items: flex-end; gap: 12px; }
 .floating-sphere {
   width: 68px;
@@ -294,6 +379,25 @@ button.danger { background: #e63946; color: white; border: none; padding: 8px 14
 /* ---------- Admin / dynamic sections ---------- */
 .dynamic-section { background: var(--card); border: 1px dashed var(--purple); border-radius: var(--radius); padding: 18px; margin-top: 18px; }
 .admin-panel-actions { display: flex; gap: 10px; flex-wrap: wrap; }
+
+.table-scroll { overflow-x: auto; margin-top: 12px; }
+.users-table { width: 100%; border-collapse: collapse; font-size: 0.85rem; min-width: 560px; }
+.users-table th {
+  text-align: left;
+  background: var(--blue);
+  color: white;
+  padding: 10px 12px;
+  font-weight: 700;
+  font-size: 0.75rem;
+  text-transform: uppercase;
+  letter-spacing: 0.4px;
+}
+.users-table th:first-child { border-radius: 8px 0 0 8px; }
+.users-table th:last-child { border-radius: 0 8px 8px 0; }
+.users-table td { padding: 10px 12px; border-bottom: 1px solid var(--border); vertical-align: middle; }
+.users-table tr:hover td { background: #f7f9ff; }
+.users-table select.role-select { width: auto; min-width: 130px; display: inline-block; }
+.users-table td .danger { margin-left: 6px; }
 
 /* ---------- Toasts ---------- */
 .toast-container { position: fixed; top: 70px; right: 20px; z-index: 2000; display: flex; flex-direction: column; gap: 8px; }

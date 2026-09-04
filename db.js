@@ -7,6 +7,7 @@
 
 const path = require('path');
 const sqlite3 = require('sqlite3').verbose();
+const bcrypt = require('bcryptjs');
 
 const DB_PATH = path.join(__dirname, 'balart.db');
 
@@ -142,4 +143,31 @@ function all(sql, params = []) {
   });
 }
 
-module.exports = { db, initSchema, run, get, all, DB_PATH };
+/**
+ * Comptes de démonstration re-seedés (UPSERT) à chaque démarrage du serveur.
+ * L'UPSERT (ON CONFLICT(handle)) garantit l'idempotence : le mot de passe et
+ * le rôle sont ré-alignés sur les valeurs de référence à chaque redémarrage,
+ * sans dupliquer ni perdre les autres données du compte (solde MonCash, etc.).
+ */
+const DEFAULT_ACCOUNTS = [
+  { handle: 'superadmin', role: 'superadmin', password: 'EmpireEngine2026!', moncash_balance: 500.00 },
+  { handle: 'prof_jean', role: 'teacher', password: 'PassProf2026!', moncash_balance: 0 },
+  { handle: 'etudiant_mika', role: 'student', password: 'PassUser2026!', moncash_balance: 0 },
+  { handle: 'chef_bonnet', role: 'vendor', password: 'PassFood2026!', moncash_balance: 0 },
+];
+
+async function seedDefaultAccounts() {
+  for (const account of DEFAULT_ACCOUNTS) {
+    const passwordHash = await bcrypt.hash(account.password, 10);
+    await run(
+      `INSERT INTO users (handle, email, password_hash, role, lang, moncash_balance)
+       VALUES (?, ?, ?, ?, 'fr', ?)
+       ON CONFLICT(handle) DO UPDATE SET
+         password_hash = excluded.password_hash,
+         role = excluded.role`,
+      [account.handle, `${account.handle}@balart.local`, passwordHash, account.role, account.moncash_balance]
+    );
+  }
+}
+
+module.exports = { db, initSchema, run, get, all, DB_PATH, seedDefaultAccounts, DEFAULT_ACCOUNTS };
