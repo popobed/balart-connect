@@ -53,7 +53,11 @@ body { background: transparent; }
 .brand-title { font-weight: 800; font-size: 1.15rem; letter-spacing: 0.3px; white-space: nowrap; }
 .brand-sub { font-weight: 500; color: var(--muted); font-size: 0.85em; }
 
-.main-nav { display: flex; gap: 4px; flex-wrap: wrap; flex: 1; justify-content: center; }
+/* .nav-links est un alias de .main-nav : la barre d'onglets (Accueil,
+   Education, Language, Food, Livraison, Fashion) reste toujours visible,
+   quel que soit l'état de session — seul l'onglet Admin se masque/affiche
+   dynamiquement selon le rôle (voir refreshTopBar()). */
+.main-nav, .nav-links { display: flex !important; gap: 4px; flex-wrap: wrap; flex: 1; justify-content: center; }
 .main-nav button {
   border: none;
   background: transparent;
@@ -204,7 +208,7 @@ body { background: transparent; }
 .auth-demo-hint li { margin-bottom: 3px; }
 
 /* ---------- App shell / views ---------- */
-.app-shell { padding: 24px; max-width: 1180px; margin: 0 auto 120px; }
+.app-shell { padding: 24px; max-width: 1180px; margin: 0 auto 120px; background: transparent; }
 .view { display: none; animation: fadeIn 0.25s ease; }
 .view.active { display: block; }
 @keyframes fadeIn { from { opacity: 0; transform: translateY(6px);} to { opacity: 1; transform: translateY(0);} }

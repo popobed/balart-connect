@@ -146,7 +146,8 @@ const NAV_ITEMS = [
 
 function initTopBar() {
   qs('#navLogo').innerHTML = renderLogo(45);
-  qs('#widgetLogo').innerHTML = renderLogo(34);
+  // Le logo du dock de contact (34px) est rendu par Balart3DEngine lui-même
+  // (voir init3DEngine / contactOptions.logoRenderer) — plus de #widgetLogo ici.
 
   // Favicon dynamique généré depuis le SVG du logo.
   const svgMarkup = renderLogo(64);
@@ -965,19 +966,37 @@ function init3DEngine() {
 /* ---------------------------------------------------------------------------
    12. BOOTSTRAP
    ------------------------------------------------------------------------- */
+function safeCall(fn, label) {
+  try {
+    fn();
+  } catch (err) {
+    // Une étape d'initialisation ne doit jamais bloquer les suivantes (ex. la
+    // NavBar doit rester utilisable même si un composant annexe échoue).
+    console.error(`[Bootstrap] Échec de l'étape "${label}" :`, err);
+  }
+}
+
 async function bootstrap() {
-  initTopBar();
-  initAuthModal();
-  init3DEngine();
-  connectWebSocket();
+  safeCall(initTopBar, 'initTopBar');
+  safeCall(initAuthModal, 'initAuthModal');
+  safeCall(init3DEngine, 'init3DEngine');
+  safeCall(connectWebSocket, 'connectWebSocket');
 
-  await restoreSession();
-  refreshTopBar();
+  try {
+    await restoreSession();
+  } catch (err) {
+    console.error('[Bootstrap] Échec de restoreSession :', err);
+  }
+  safeCall(refreshTopBar, 'refreshTopBar');
 
-  await Promise.all([loadCourses(), loadFoodProducts(), loadDeliveryRequests(), loadSections()]);
+  try {
+    await Promise.all([loadCourses(), loadFoodProducts(), loadDeliveryRequests(), loadSections()]);
+  } catch (err) {
+    console.error('[Bootstrap] Échec du chargement initial des données :', err);
+  }
 
-  renderActiveView();
-  renderDynamicSectionsEverywhere();
+  safeCall(renderActiveView, 'renderActiveView');
+  safeCall(renderDynamicSectionsEverywhere, 'renderDynamicSectionsEverywhere');
 }
 
 document.addEventListener('DOMContentLoaded', bootstrap);

@@ -32,6 +32,15 @@
   function lerp(a, b, t) { return a + (b - a) * t; }
   function clamp(v, min, max) { return Math.max(min, Math.min(max, v)); }
 
+  /** Rendu de secours élégant (dégradé CSS statique) si le canvas 3D plante
+   *  à l'initialisation ou en cours d'animation (contexte perdu, exception...). */
+  function showFallbackBackground() {
+    if (document.getElementById('balart3d-fallback-bg')) return;
+    const el = document.createElement('div');
+    el.id = 'balart3d-fallback-bg';
+    document.body.appendChild(el);
+  }
+
   /* --------------------------------------------------------------------- */
   function injectStyles() {
     if (document.getElementById('balart3d-engine-styles')) return;
@@ -40,12 +49,27 @@
     style.textContent = `
 #bg-3d-canvas {
   position: fixed;
-  inset: 0;
-  width: 100%;
-  height: 100%;
+  top: 0;
+  left: 0;
+  width: 100vw;
+  height: 100vh;
   z-index: -1;
   pointer-events: none;
   display: block;
+}
+#balart3d-fallback-bg {
+  position: fixed;
+  top: 0;
+  left: 0;
+  width: 100vw;
+  height: 100vh;
+  z-index: -1;
+  pointer-events: none;
+  background:
+    radial-gradient(circle at 18% 20%, rgba(255,91,143,0.16), transparent 45%),
+    radial-gradient(circle at 82% 28%, rgba(23,179,163,0.16), transparent 45%),
+    radial-gradient(circle at 50% 85%, rgba(138,92,246,0.14), transparent 50%),
+    linear-gradient(135deg, #f6f7fb, #eef1fb);
 }
 [data-3d="auto"], .card-3d {
   will-change: transform;
@@ -53,11 +77,11 @@
 }
 .balart3d-contact-dock {
   position: fixed;
-  bottom: 24px;
-  right: 24px;
-  z-index: 9999;
+  bottom: 32px;
+  right: 32px;
+  z-index: 10000;
   display: flex;
-  flex-direction: column;
+  flex-direction: column-reverse;
   align-items: flex-end;
   gap: 12px;
   font-family: 'Segoe UI', system-ui, -apple-system, sans-serif;
@@ -85,7 +109,7 @@
 .balart3d-sphere-logo { width: 34px; height: 34px; pointer-events: none; }
 .balart3d-panel {
   width: 280px;
-  max-width: calc(100vw - 48px);
+  max-width: calc(100vw - 64px);
   background: #ffffff;
   color: #1a1d29;
   border-radius: 14px;
@@ -93,6 +117,7 @@
   padding: 16px;
   border: 1px solid #e3e6ef;
   box-sizing: border-box;
+  z-index: 10000;
 }
 .balart3d-panel[hidden] { display: none; }
 .balart3d-panel h3 { margin: 0 0 6px; font-size: 1rem; }
@@ -171,8 +196,15 @@
   function initAvatarScrollSync(options) {
     options = options || {};
     const canvas = document.getElementById(options.canvasId || 'bg-3d-canvas');
-    if (!canvas || !canvas.getContext) return { stop() {} };
+    if (!canvas || !canvas.getContext) {
+      showFallbackBackground();
+      return { stop() {} };
+    }
     const ctx = canvas.getContext('2d');
+    if (!ctx) {
+      showFallbackBackground();
+      return { stop() {} };
+    }
     const geometry = buildMascotGeometry();
 
     let dpr = Math.min(global.devicePixelRatio || 1, 2);
@@ -212,55 +244,63 @@
 
     let raf;
     function frame() {
-      motion.idle += 0.004;
-      motion.rotX = lerp(motion.rotX, motion.targetRotX, 0.06);
-      motion.rotY = lerp(motion.rotY, motion.targetRotY + motion.idle, 0.06);
-      motion.z = lerp(motion.z, motion.targetZ, 0.06);
+      try {
+        motion.idle += 0.004;
+        motion.rotX = lerp(motion.rotX, motion.targetRotX, 0.06);
+        motion.rotY = lerp(motion.rotY, motion.targetRotY + motion.idle, 0.06);
+        motion.z = lerp(motion.z, motion.targetZ, 0.06);
 
-      const w = canvas.width, h = canvas.height;
-      ctx.clearRect(0, 0, w, h);
+        const w = canvas.width, h = canvas.height;
+        ctx.clearRect(0, 0, w, h);
 
-      const cx = w / 2;
-      const cy = h * 0.42;
-      const baseScale = Math.min(w, h) * 0.16;
+        const cx = w / 2;
+        const cy = h * 0.42;
+        const baseScale = Math.min(w, h) * 0.16;
 
-      // Taches d'aquarelle en parallax léger (identité visuelle BAL'ART).
-      blobs.forEach((b, i) => {
-        const parallax = (motion.z + i * 6) * 1.4 * dpr;
-        ctx.save();
-        ctx.globalAlpha = 0.14;
-        ctx.fillStyle = b.color;
-        ctx.beginPath();
-        ctx.arc(cx + b.x * w * 0.5, cy + b.y * h * 0.5 + parallax, b.r * baseScale * 1.8, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.restore();
-      });
-
-      // Mascotte crayon polychrome (projection perspective + peintre).
-      const distance = 4.2;
-      const focal = 3.2;
-      const rendered = geometry.faces.map((face) => {
-        const rotatedPts = face.pts.map((p) => rotatePoint(p, motion.rotX, motion.rotY));
-        const avgZ = rotatedPts.reduce((s, p) => s + p[2], 0) / rotatedPts.length;
-        const projected = rotatedPts.map((p) => {
-          const factor = focal / (distance + p[2] + motion.z * 0.01);
-          return [cx + p[0] * factor * baseScale, cy + p[1] * factor * baseScale];
+        // Taches d'aquarelle en parallax léger (identité visuelle BAL'ART).
+        blobs.forEach((b, i) => {
+          const parallax = (motion.z + i * 6) * 1.4 * dpr;
+          ctx.save();
+          ctx.globalAlpha = 0.14;
+          ctx.fillStyle = b.color;
+          ctx.beginPath();
+          ctx.arc(cx + b.x * w * 0.5, cy + b.y * h * 0.5 + parallax, b.r * baseScale * 1.8, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.restore();
         });
-        return { projected, color: face.color, depth: distance + avgZ };
-      });
-      rendered.sort((a, b) => b.depth - a.depth);
-      rendered.forEach((f) => {
-        ctx.beginPath();
-        f.projected.forEach((pt, idx) => (idx === 0 ? ctx.moveTo(pt[0], pt[1]) : ctx.lineTo(pt[0], pt[1])));
-        ctx.closePath();
-        ctx.fillStyle = f.color;
-        ctx.fill();
-        ctx.strokeStyle = 'rgba(26,29,41,0.15)';
-        ctx.lineWidth = 1;
-        ctx.stroke();
-      });
 
-      raf = global.requestAnimationFrame(frame);
+        // Mascotte crayon polychrome (projection perspective + peintre).
+        const distance = 4.2;
+        const focal = 3.2;
+        const rendered = geometry.faces.map((face) => {
+          const rotatedPts = face.pts.map((p) => rotatePoint(p, motion.rotX, motion.rotY));
+          const avgZ = rotatedPts.reduce((s, p) => s + p[2], 0) / rotatedPts.length;
+          const projected = rotatedPts.map((p) => {
+            const factor = focal / (distance + p[2] + motion.z * 0.01);
+            return [cx + p[0] * factor * baseScale, cy + p[1] * factor * baseScale];
+          });
+          return { projected, color: face.color, depth: distance + avgZ };
+        });
+        rendered.sort((a, b) => b.depth - a.depth);
+        rendered.forEach((f) => {
+          ctx.beginPath();
+          f.projected.forEach((pt, idx) => (idx === 0 ? ctx.moveTo(pt[0], pt[1]) : ctx.lineTo(pt[0], pt[1])));
+          ctx.closePath();
+          ctx.fillStyle = f.color;
+          ctx.fill();
+          ctx.strokeStyle = 'rgba(26,29,41,0.15)';
+          ctx.lineWidth = 1;
+          ctx.stroke();
+        });
+
+        raf = global.requestAnimationFrame(frame);
+      } catch (err) {
+        // Rendu 3D interrompu en cours de route (contexte perdu, etc.) :
+        // on stoppe proprement la boucle et on bascule sur le repli CSS.
+        console.warn('[Balart3DEngine] Rendu avatar 3D interrompu, repli CSS activé.', err);
+        try { canvas.style.display = 'none'; } catch (e2) { /* ignore */ }
+        showFallbackBackground();
+      }
     }
     raf = global.requestAnimationFrame(frame);
 
@@ -299,14 +339,18 @@
     let raf;
     const start = (global.performance || Date).now();
     function frame(now) {
-      const t = (now - start) / 1000;
-      elements.forEach((el, i) => {
-        const phase = i * 0.7;
-        const rx = Math.sin(t * 0.9 + phase) * 8;   // -8deg .. +8deg
-        const ry = Math.sin(t * 0.65 + phase * 1.4) * 12; // -12deg .. +12deg
-        el.style.transform = `perspective(900px) rotateX(${rx.toFixed(2)}deg) rotateY(${ry.toFixed(2)}deg)`;
-      });
-      raf = global.requestAnimationFrame(frame);
+      try {
+        const t = (now - start) / 1000;
+        elements.forEach((el, i) => {
+          const phase = i * 0.7;
+          const rx = Math.sin(t * 0.9 + phase) * 8;   // -8deg .. +8deg
+          const ry = Math.sin(t * 0.65 + phase * 1.4) * 12; // -12deg .. +12deg
+          el.style.transform = `perspective(900px) rotateX(${rx.toFixed(2)}deg) rotateY(${ry.toFixed(2)}deg)`;
+        });
+        raf = global.requestAnimationFrame(frame);
+      } catch (err) {
+        console.warn('[Balart3DEngine] Animation des cartes 3D interrompue.', err);
+      }
     }
     raf = global.requestAnimationFrame(frame);
 
@@ -383,11 +427,37 @@
 
   function init(options) {
     options = options || {};
-    injectStyles();
 
-    if (options.avatar !== false) instances.avatar = initAvatarScrollSync(options.avatarOptions);
-    if (options.cards !== false) instances.cards = initAutoCards(options.cardsOptions);
-    if (options.contactSphere !== false) instances.contactSphere = initContactSphere(options.contactOptions);
+    try {
+      injectStyles();
+    } catch (err) {
+      console.warn('[Balart3DEngine] Injection des styles impossible.', err);
+    }
+
+    if (options.avatar !== false) {
+      try {
+        instances.avatar = initAvatarScrollSync(options.avatarOptions);
+      } catch (err) {
+        console.warn('[Balart3DEngine] Avatar 3D indisponible, repli CSS activé.', err);
+        showFallbackBackground();
+      }
+    }
+
+    if (options.cards !== false) {
+      try {
+        instances.cards = initAutoCards(options.cardsOptions);
+      } catch (err) {
+        console.warn('[Balart3DEngine] Cartes 3D auto-animées indisponibles.', err);
+      }
+    }
+
+    if (options.contactSphere !== false) {
+      try {
+        instances.contactSphere = initContactSphere(options.contactOptions);
+      } catch (err) {
+        console.warn('[Balart3DEngine] Sphère de contact indisponible.', err);
+      }
+    }
 
     return instances;
   }
