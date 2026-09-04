@@ -7,8 +7,10 @@
  * 2. Intégrité de la base SQLite en mode WAL (insertion + lecture).
  * 3. WebSocket broadcast temps réel (ws://localhost:5000/ws).
  * 4. Validation syntaxe JS de public/app.js via `node --check`.
+ * 5. Intégration du framework 3D réutilisable (balart_3d_engine.js).
  */
 
+const fs = require('fs');
 const path = require('path');
 const http = require('http');
 const { execFile } = require('child_process');
@@ -195,6 +197,37 @@ function testFrontendSyntax() {
 }
 
 /* -----------------------------------------------------------------------
+   TEST 5 — Intégration du framework 3D réutilisable (balart_3d_engine.js)
+   ----------------------------------------------------------------------- */
+function testEngine3DIntegration() {
+  return new Promise((resolve) => {
+    const enginePath = path.join(__dirname, '..', 'public', 'balart_3d_engine.js');
+    const indexPath = path.join(__dirname, '..', 'public', 'index.html');
+
+    const engineExists = fs.existsSync(enginePath);
+    record('Fichier public/balart_3d_engine.js présent', engineExists, enginePath);
+
+    let referencedInHtml = false;
+    try {
+      const html = fs.readFileSync(indexPath, 'utf8');
+      referencedInHtml = html.includes('balart_3d_engine.js');
+    } catch (e) { /* referencedInHtml reste false */ }
+    record('index.html référence balart_3d_engine.js', referencedInHtml);
+
+    if (!engineExists) {
+      record('Syntaxe JS valide — public/balart_3d_engine.js (node --check)', false, 'fichier introuvable');
+      return resolve();
+    }
+
+    execFile(process.execPath, ['--check', enginePath], (err, stdout, stderr) => {
+      const pass = !err;
+      record('Syntaxe JS valide — public/balart_3d_engine.js (node --check)', pass, pass ? 'aucune erreur de syntaxe' : (stderr || (err && err.message)));
+      resolve();
+    });
+  });
+}
+
+/* -----------------------------------------------------------------------
    ORCHESTRATION
    ----------------------------------------------------------------------- */
 async function main() {
@@ -208,6 +241,7 @@ async function main() {
   await testDatabaseIntegrity();
   await testWebSocketBroadcast();
   await testFrontendSyntax();
+  await testEngine3DIntegration();
 
   await stopServerIfOwned();
 

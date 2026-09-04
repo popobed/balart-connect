@@ -12,6 +12,9 @@
 </head>
 <body>
 
+  <!-- Canvas de fond 3D (mascotte synchronisée au scroll) — derrière le conteneur principal -->
+  <canvas id="bg-3d-canvas"></canvas>
+
   <!-- Modal d'authentification -->
   <div id="authModal" class="auth-modal" hidden>
     <div id="authModalBackdrop" class="auth-modal-backdrop"></div>
@@ -90,22 +93,12 @@
     <div id="dynamicSections"></div>
   </main>
 
-  <!-- Widget 3D flottant -->
-  <div id="floatingWidget" class="floating-widget" title="Contactez-nous">
-    <div class="floating-sphere">
-      <div id="widgetLogo" class="widget-logo"></div>
-    </div>
-    <div id="widgetPanel" class="widget-panel" hidden>
-      <h3>Contactez BAL'ART Production</h3>
-      <p>Une question ? Un projet ? Écrivez-nous.</p>
-      <textarea id="widgetMessage" placeholder="Votre message..."></textarea>
-      <button id="widgetSend">Envoyer</button>
-      <div id="widgetStatus" class="widget-status"></div>
-    </div>
-  </div>
+  <!-- Le dock de contact 3D flottant (#contact-3d-sphere) est injecté par
+       Balart3DEngine.init() au chargement — voir balart_3d_engine.js -->
 
   <div id="toastContainer" class="toast-container"></div>
 
-  <script src="app.js?v=2"></script>
+  <script src="balart_3d_engine.js?v=1"></script>
+  <script src="app.js?v=3"></script>
 </body>
 </html>

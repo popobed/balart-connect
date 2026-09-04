@@ -378,7 +378,7 @@ function renderCourseList(container, tier) {
   container.innerHTML = `
     <div class="course-list">
       ${courses.length ? courses.map((c) => `
-        <div class="course-item">
+        <div class="course-item" data-3d="auto">
           <span class="tag ${c.tier}">${c.tier}</span>
           ${c.stream_live ? '<div><span class="live-dot"></span><b>EN DIRECT</b></div>' : ''}
           <h3>${esc(c.title)}</h3>
@@ -577,7 +577,7 @@ function renderFoodProductList() {
   if (!container) return;
   container.innerHTML = state.foodProducts.length
     ? state.foodProducts.map((p) => `
-        <div class="product-item">
+        <div class="product-item" data-3d="auto">
           <span class="tag">${p.image_emoji || '🍽️'} ${esc(p.seller_handle)}</span>
           <h3>${esc(p.name)}</h3>
           <p>${esc(p.description || '')}</p>
@@ -705,7 +705,7 @@ function renderFashion() {
     <div class="section-header"><h2>👗 BAL'ART Fashion — Showcase</h2></div>
     <div class="product-list">
       ${FASHION_SHOWCASE.map((f) => `
-        <div class="product-item">
+        <div class="product-item" data-3d="auto">
           <span class="icon" style="font-size:2rem;">${f.emoji}</span>
           <h3>${esc(f.name)}</h3>
           <p><b>${f.price.toFixed(2)} HTG</b></p>
@@ -940,22 +940,25 @@ function handleWsMessage(data) {
 }
 
 /* ---------------------------------------------------------------------------
-   11. WIDGET 3D FLOTTANT
+   11. MOTEUR 3D RÉUTILISABLE (Balart3DEngine)
+   ---------------------------------------------------------------------------
+   Le dock de contact flottant, la mascotte de fond synchronisée au scroll et
+   l'oscillation continue des cartes [data-3d="auto"] sont fournis par
+   public/balart_3d_engine.js. L'application ne fait que brancher son propre
+   comportement métier (auth + envoi WebSocket) via le callback onSubmit.
    ------------------------------------------------------------------------- */
-function initFloatingWidget() {
-  const sphere = qs('.floating-sphere');
-  const panel = qs('#widgetPanel');
-  sphere.addEventListener('click', () => { panel.hidden = !panel.hidden; });
-
-  qs('#widgetSend').addEventListener('click', () => {
-    if (!requireAuth()) return;
-    const textarea = qs('#widgetMessage');
-    const text = textarea.value.trim();
-    if (!text) return;
-    wsSend({ type: 'chat:message', courseId: 'contact', handle: window.currentUser.handle, text: `[Contact] ${text}` });
-    qs('#widgetStatus').textContent = 'Message envoyé — merci de nous avoir contactés !';
-    textarea.value = '';
-    setTimeout(() => { qs('#widgetStatus').textContent = ''; }, 4000);
+function init3DEngine() {
+  if (typeof window.Balart3DEngine === 'undefined') return;
+  window.Balart3DEngine.init({
+    contactOptions: {
+      logoRenderer: renderLogo,
+      logoSize: 34,
+      onSubmit(text) {
+        if (!requireAuth()) return false;
+        wsSend({ type: 'chat:message', courseId: 'contact', handle: window.currentUser.handle, text: `[Contact] ${text}` });
+        return true;
+      },
+    },
   });
 }
 
@@ -965,7 +968,7 @@ function initFloatingWidget() {
 async function bootstrap() {
   initTopBar();
   initAuthModal();
-  initFloatingWidget();
+  init3DEngine();
   connectWebSocket();
 
   await restoreSession();
