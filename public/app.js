@@ -1,1002 +1,668 @@
+/* ---------- Home View ---------- */
+function renderHome() {
+  renderLiveAgents();
+  renderPlans();
+  checkSavedMinutes();
+}
+function renderLiveAgents() {
+  var list = qs('#liveAgentsList');
+  var count = qs('#agentsOnlineCount');
+  if (!list) return;
+  list.innerHTML = AGENTS.map(function(a, index){
+    return '<div class="live-agent-row">'
+      + '<div class="live-agent-avatar">' + esc(a.name.charAt(0)) + '</div>'
+      + '<div class="live-agent-info"><strong>' + esc(a.name) + '</strong><small>' + esc(a.role) + '</small></div>'
+      + '<div class="live-agent-status">Disponible</div>'
+      + '<div class="live-agent-price"><b>' + a.price + '</b><small>HTG / min</small></div>'
+      + '<button type="button" class="live-agent-call" data-agent-index="' + index + '">Appeler</button>'
+      + '</div>';
+  }).join('');
+  qsa('#liveAgentsList .live-agent-call').forEach(function(button){
+    button.addEventListener('click', function(){ openPaymentModal('standard'); });
+  });
+  if (count) count.textContent = AGENTS.length + ' en ligne';
+}
+function renderPlans() {
+  var grid = qs('#plansGrid');
+  if (!grid) return;
+  grid.innerHTML = PLANS.map(function(p){
+    return '<div class="plan-card' + (p.popular ? ' popular' : '') + '" data-plan="' + p.id + '">'
+      + (p.popular ? '<div class="plan-badge">Le plus choisi</div>' : '')
+      + '<h3 class="plan-name">' + esc(p.name) + '</h3>'
+      + '<p class="plan-desc">' + esc(p.desc) + '</p>'
+      + '<div class="plan-price">' + p.price + ' <small>HTG</small></div>'
+      + '<div class="plan-minutes">' + p.minutes + ' minutes d\'appel</div>'
+      + '<button type="button" class="btn-call-primary" data-action="choose-plan" data-plan="' + p.id + '">Choisir ce forfait</button>'
+      + '</div>';
+  }).join('');
+  qsa('#plansGrid .btn-call-primary[data-action="choose-plan"]').forEach(function(b){
+    b.addEventListener('click', function(){ openPaymentModal(b.dataset.plan); });
+  });
+}
+function checkSavedMinutes() {
+  try {
+    var saved = localStorage.getItem('balart_remaining_minutes');
+    if (saved) {
+      var mins = parseInt(saved, 10);
+      if (mins > 0) {
+        toast('Vous avez ' + mins + ' minute(s) restante(s) de votre dernière session.', 'success');
+      }
+    }
+  } catch (e) {}
+}
+// BAL'ART TeleConsult — Frontend Unifié
 'use strict';
 
-/* ============================================================================
-   BAL'ART PRODUCTION V2 — Frontend unifié (Zero-Blocked)
-   ============================================================================ */
-
-/* ---------------------------------------------------------------------------
-   0. SESSION — authentification réelle (aucun utilisateur par défaut)
-   --------------------------------------------------------------------------- */
-window.currentUser = null;
-
-const SESSION_KEY = 'balart_session_v2';
-
-function saveSession(user, token) {
-  window.currentUser = user;
-  try { localStorage.setItem(SESSION_KEY, JSON.stringify({ user, token })); } catch (e) { /* stockage indisponible */ }
-}
-
-function clearSession() {
-  window.currentUser = null;
-  try { localStorage.removeItem(SESSION_KEY); } catch (e) { /* stockage indisponible */ }
-}
-
-function loadStoredSession() {
-  try {
-    const raw = localStorage.getItem(SESSION_KEY);
-    return raw ? JSON.parse(raw) : null;
-  } catch (e) {
-    return null;
-  }
-}
-
-function authToken() {
-  const stored = loadStoredSession();
-  return stored ? stored.token : null;
-}
-
-const state = {
-  courses: [],
-  foodProducts: [],
-  deliveryRequests: [],
-  languageCalls: [],
-  sections: [],
-  activeView: 'home',
-  activeEduTab: 'free',
-  activeChatCourseId: null,
-  ws: null,
+var SESSION_KEY = 'balart_session_v2';
+var state = {
+  courses: [], foodProducts: [], deliveryRequests: [],
+  languageCalls: [], sections: [],
+  activeView: 'home', activeEduTab: 'catalog',
+  activeChatCourseId: null, ws: null
 };
 
-/* ---------------------------------------------------------------------------
-   1. LOGO VECTORIEL SVG — BAL'ART Production
-   ---------------------------------------------------------------------------
-   Génère un SVG réutilisable : arc supérieur texte, crayon vertical bleu/jaune,
-   tache d'aquarelle multicolore en fond.
-   ------------------------------------------------------------------------- */
-function renderLogo(size) {
-  const s = size || 45;
-  const uid = 'balartlogo' + Math.random().toString(36).slice(2, 9);
-  return `
-  <svg width="${s}" height="${s}" viewBox="0 0 100 100" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Logo BAL'ART Production">
-    <defs>
-      <path id="arc-${uid}" d="M 10,55 A 40,40 0 0 1 90,55" fill="none" />
-      <linearGradient id="pencil-${uid}" x1="0" y1="0" x2="0" y2="1">
-        <stop offset="0%" stop-color="#ffc23c" />
-        <stop offset="45%" stop-color="#ffc23c" />
-        <stop offset="45%" stop-color="#1e5fbf" />
-        <stop offset="100%" stop-color="#1e5fbf" />
-      </linearGradient>
-    </defs>
-
-    <!-- Tache d'aquarelle multicolore -->
-    <circle cx="35" cy="60" r="22" fill="#ff5b8f" opacity="0.35" />
-    <circle cx="60" cy="68" r="20" fill="#17b3a3" opacity="0.35" />
-    <circle cx="50" cy="50" r="24" fill="#8a5cf6" opacity="0.25" />
-    <circle cx="42" cy="58" r="16" fill="#ffc23c" opacity="0.30" />
-
-    <!-- Crayon vertical bleu/jaune -->
-    <g transform="translate(50,58) rotate(15)">
-      <rect x="-4" y="-28" width="8" height="40" rx="2" fill="url(#pencil-${uid})" stroke="#1a1d29" stroke-width="1" />
-      <polygon points="-4,-28 4,-28 0,-40" fill="#f2c9a0" stroke="#1a1d29" stroke-width="1" />
-      <polygon points="-1.5,-36 1.5,-36 0,-40" fill="#3a2b1f" />
-    </g>
-
-    <!-- Arc supérieur texte -->
-    <text font-size="9.5" font-weight="700" fill="#1a1d29" letter-spacing="0.5">
-      <textPath href="#arc-${uid}" startOffset="50%" text-anchor="middle">BAL'ART Production</textPath>
-    </text>
-  </svg>`;
-}
-
-/* ---------------------------------------------------------------------------
-   2. UTILITAIRES
-   ------------------------------------------------------------------------- */
-function qs(sel, root) { return (root || document).querySelector(sel); }
-function qsa(sel, root) { return Array.from((root || document).querySelectorAll(sel)); }
-function esc(str) {
-  return String(str == null ? '' : str).replace(/[&<>"']/g, (c) => ({
-    '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
-  }[c]));
-}
-
-function toast(message, type) {
-  const container = qs('#toastContainer');
-  if (!container) return;
-  const el = document.createElement('div');
-  el.className = `toast ${type || ''}`.trim();
-  el.textContent = message;
-  container.appendChild(el);
-  setTimeout(() => el.remove(), 3800);
-}
-
-async function api(path, options) {
-  const opts = Object.assign({}, options || {});
-  opts.headers = Object.assign({ 'Content-Type': 'application/json' }, options && options.headers);
-  const token = authToken();
-  if (token) opts.headers['Authorization'] = `Bearer ${token}`;
-  if (opts.body && typeof opts.body !== 'string') opts.body = JSON.stringify(opts.body);
-  const res = await fetch(path, opts);
-  let data = null;
-  try { data = await res.json(); } catch (e) { /* no body */ }
-  if (!res.ok) throw new Error((data && data.error) || `Erreur HTTP ${res.status}`);
-  return data;
-}
-
-function requireAuth() {
-  if (!window.currentUser) {
-    toast('Veuillez vous connecter pour continuer', 'error');
-    openAuthModal('login');
-    return false;
-  }
-  return true;
-}
-
-/* ---------------------------------------------------------------------------
-   3. TOPBAR (NavBar + Favicon dynamique + I18n + solde MonCash)
-   ------------------------------------------------------------------------- */
-const NAV_ITEMS = [
-  { key: 'home', label: '🏠 Accueil' },
-  { key: 'education', label: '🎓 Education' },
-  { key: 'language', label: '🗣️ Language' },
-  { key: 'food', label: '🍲 Food' },
-  { key: 'delivery', label: '🚚 Livraison' },
-  { key: 'fashion', label: '👗 Fashion' },
-  { key: 'admin', label: '🛠️ Admin' },
+var NAV_ITEMS = [
+  { id: 'home', label: 'Accueil', view: 'home' },
+  { id: 'agent', label: 'Espace Agent', view: 'agent' }
 ];
 
+var PLANS = [
+  { id: 'decouverte', name: 'Découverte', minutes: 10, price: 250, desc: 'Pour une question rapide, un conseil express.', popular: false },
+  { id: 'standard', name: 'Standard', minutes: 20, price: 450, desc: 'Le bon équilibre pour un échange approfondi.', popular: true },
+  { id: 'pro', name: 'Pro', minutes: 30, price: 650, desc: 'Session longue pour les dossiers complexes.', popular: false }
+];
+
+var AGENTS = [
+  { name: 'Alicia M.', role: 'Support & Conseil', price: 25 },
+  { name: 'Jean-David', role: 'Assistance Technique', price: 25 },
+  { name: 'Clara B.', role: 'Service Client', price: 25 }
+];
+
+var currentUser = null;
+
+var TRANSLATIONS = {
+  fr: null,
+  ht: {
+    'Appeler un conseiller': 'Rele yon konseye', 'Voir les forfaits': 'Wè pakè yo',
+    'Espace Agent': 'Espas Ajan', 'Forfaits d\'appel prépayés': 'Pakè apèl prepeye',
+    'Choisissez votre volume de minutes. Paiement en HTG, sans engagement.': 'Chwazi kantite minit ou vle. Peman an HTG, san angajman.',
+    'Garanties Fintech': 'Garanti Fintech', 'Zéro inscription requise': 'Okenn enskripsyon obligatwa',
+    'Paiement instantané MonCash & NatCash': 'Peman rapid MonCash ak NatCash',
+    'Protection anti-coupure': 'Pwoteksyon kont koupe', 'Disponible': 'Disponib', 'Appeler': 'Rele',
+    'Démarrer votre consultation': 'Kòmanse konsiltasyon ou', 'Lancer l\'appel': 'Kòmanse apèl la'
+  },
+  en: {
+    'Appeler un conseiller': 'Call an advisor', 'Voir les forfaits': 'View plans',
+    'Espace Agent': 'Agent Area', 'Forfaits d\'appel prépayés': 'Prepaid call plans',
+    'Choisissez votre volume de minutes. Paiement en HTG, sans engagement.': 'Choose your minutes. Pay in HTG, with no commitment.',
+    'Garanties Fintech': 'Fintech Guarantees', 'Zéro inscription requise': 'No registration required',
+    'Paiement instantané MonCash & NatCash': 'Instant MonCash & NatCash payment',
+    'Protection anti-coupure': 'Anti-disconnection protection', 'Disponible': 'Available', 'Appeler': 'Call',
+    'Démarrer votre consultation': 'Start your consultation', 'Lancer l\'appel': 'Start call'
+  }
+};
+
+var selectedPlanId = null;
+var selectedProvider = null;
+var callInterval = null;
+var callElapsed = 0;
+var callRemainingSeconds = 0;
+var authMode = 'login';
+var activeTicketCode = null;
+var activeCallSeconds = 0;
+var localMediaStream = null;
+var peerConnection = null;
+var callRoomOpen = false;
+var audioOnlyMode = false;
+
+function saveSession(data) { try { localStorage.setItem(SESSION_KEY, JSON.stringify(data)); } catch (e) {} }
+function clearSession() { try { localStorage.removeItem(SESSION_KEY); } catch (e) {} }
+function loadStoredSession() { try { var raw = localStorage.getItem(SESSION_KEY); return raw ? JSON.parse(raw) : null; } catch (e) { return null; } }
+function authToken() { var s = loadStoredSession(); return s && s.token ? s.token : null; }
+function requireAuth() { return !!currentUser; }
+
+function qs(sel, root) { return (root || document).querySelector(sel); }
+function qsa(sel, root) { return Array.prototype.slice.call((root || document).querySelectorAll(sel)); }
+function esc(s) { return String(s).replace(/[&<>"']/g, function(c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
+function toast(msg, type) {
+  var container = qs('#toastContainer');
+  if (!container) return;
+  var el = document.createElement('div');
+  el.className = 'toast' + (type ? ' ' + type : '');
+  el.textContent = msg;
+  container.appendChild(el);
+  setTimeout(function(){ el.classList.add('show'); }, 10);
+  setTimeout(function(){ el.classList.remove('show'); setTimeout(function(){ container.removeChild(el); }, 300); }, 3500);
+}
+function api(path, options) {
+  options = options || {};
+  var headers = { 'Content-Type': 'application/json' };
+  var token = authToken();
+  if (token) headers['Authorization'] = 'Bearer ' + token;
+  options.headers = Object.assign({}, options.headers, headers);
+  options.credentials = 'same-origin';
+  return fetch(path, options).then(function(res){
+    if (!res.ok) return res.json().then(function(e){ throw new Error(e.error || 'Erreur ' + res.status); });
+    return res.json();
+  });
+}
+function renderLogo(size) {
+  var s = size || 40;
+  return '<svg width="'+s+'" height="'+s+'" viewBox="0 0 40 40" fill="none" xmlns="http://www.w3.org/2000/svg"><rect width="40" height="40" rx="10" fill="#10B981"/><path d="M10 20 L18 28 L30 12" stroke="white" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+}
 function initTopBar() {
-  qs('#navLogo').innerHTML = renderLogo(45);
-  // Le logo du dock de contact (34px) est rendu par Balart3DEngine lui-même
-  // (voir init3DEngine / contactOptions.logoRenderer) — plus de #widgetLogo ici.
-
-  // Favicon dynamique généré depuis le SVG du logo.
-  const svgMarkup = renderLogo(64);
-  const faviconUrl = 'data:image/svg+xml;base64,' + btoa(unescape(encodeURIComponent(svgMarkup)));
-  qs('#favicon').setAttribute('href', faviconUrl);
-
-  const nav = qs('#mainNav');
-  nav.innerHTML = NAV_ITEMS.map((item) =>
-    `<button data-view="${item.key}" class="${item.key === state.activeView ? 'active' : ''}">${item.label}</button>`
-  ).join('');
-  nav.addEventListener('click', (e) => {
-    const btn = e.target.closest('button[data-view]');
-    if (!btn) return;
-    switchView(btn.dataset.view);
-  });
-
-  const langSelect = qs('#langSelect');
-  langSelect.addEventListener('change', () => {
-    if (window.currentUser) window.currentUser.lang = langSelect.value;
-    toast(`Langue changée : ${langSelect.value.toUpperCase()}`, 'success');
-  });
-
-  qs('#loginBtn').addEventListener('click', () => openAuthModal('login'));
-  qs('#logoutBtn').addEventListener('click', doLogout);
-
-  refreshTopBar();
-}
-
-/** Met à jour uniquement les éléments dépendant de l'état de session (appelé
- *  après login/logout/restauration), sans ré-attacher les écouteurs. */
-function refreshTopBar() {
-  const loggedIn = !!window.currentUser;
-  qs('#loginBtn').hidden = loggedIn;
-  qs('#userPill').hidden = !loggedIn;
-  qs('#moncashPill').hidden = !loggedIn;
-
-  if (loggedIn) {
-    qs('#userHandle').textContent = window.currentUser.handle;
-    qs('#userRoleBadge').textContent = window.currentUser.role;
-    qs('#moncashBalance').textContent = Number(window.currentUser.moncash_balance || 0).toFixed(2);
-    qs('#langSelect').value = window.currentUser.lang || 'fr';
+  var logo = qs('#navLogo');
+  if (logo) logo.innerHTML = renderLogo(40);
+  var nav = qs('#mainNav');
+  if (nav) {
+    nav.innerHTML = '';
+    NAV_ITEMS.forEach(function(item){
+      var btn = document.createElement('button');
+      btn.type = 'button';
+      btn.textContent = item.label;
+      btn.dataset.view = item.view;
+      btn.addEventListener('click', function(){ switchView(item.view); });
+      nav.appendChild(btn);
+    });
   }
-
-  const adminNavBtn = qs('#mainNav button[data-view="admin"]');
-  if (adminNavBtn) adminNavBtn.hidden = !(window.currentUser && window.currentUser.role === 'superadmin');
-
-  // Si la vue Admin est active mais l'utilisateur n'est plus superadmin, retour à l'accueil.
-  if (state.activeView === 'admin' && !(window.currentUser && window.currentUser.role === 'superadmin')) {
-    switchView('home');
-  }
-}
-
-function doLogout() {
-  clearSession();
-  refreshTopBar();
-  toast('Déconnexion réussie', 'success');
-  switchView('home');
-}
-
-/* ---------------------------------------------------------------------------
-   3bis. MODAL D'AUTHENTIFICATION (Connexion / Inscription)
-   ------------------------------------------------------------------------- */
-let authMode = 'login';
-
-function initAuthModal() {
-  qs('#authModalLogo').innerHTML = renderLogo(56);
-
   qs('#authModalClose').addEventListener('click', closeAuthModal);
   qs('#authModalBackdrop').addEventListener('click', closeAuthModal);
-
-  qsa('.auth-toggle-btn').forEach((btn) => btn.addEventListener('click', () => {
-    authMode = btn.dataset.mode;
-    updateAuthModalMode();
-  }));
-
+  qsa('.auth-toggle-btn').forEach(function(b){ b.addEventListener('click', function(){ updateAuthModalMode(b.dataset.mode); }); });
   qs('#authForm').addEventListener('submit', handleAuthSubmit);
+  qs('#loginBtn').addEventListener('click', function(){
+    switchView('agent');
+  });
+  qs('#logoutBtn').addEventListener('click', doLogout);
+  qs('#langSelect').addEventListener('change', function(e){
+    applyLanguage(e.target.value);
+    if (currentUser) api('/api/auth/me', {method:'PUT', body:JSON.stringify({lang:e.target.value})}).catch(function(){ });
+  });
+  qs('#payMonCash').addEventListener('click', function(){ selectProvider('moncash'); });
+  qs('#payNatCash').addEventListener('click', function(){ selectProvider('natcash'); });
+  qs('#payLaunchBtn').addEventListener('click', launchCall);
+  qs('#paymentModalClose').addEventListener('click', closePaymentModal);
+  qs('#paymentModalBackdrop').addEventListener('click', closePaymentModal);
+  qs('#btnCallAdvisor').addEventListener('click', function(){ openPaymentModal('standard'); });
+  qs('#btnViewPlans').addEventListener('click', function(){ qs('#plansSection').scrollIntoView({behavior:'smooth'}); });
+  qs('#btnEndCall').addEventListener('click', function(){ endCall('user'); });
+  qs('#btnAgentLogin').addEventListener('click', function(){ openAuthModal(); });
+  qs('#btnAgentBack').addEventListener('click', function(){ switchView('home'); });
+  qs('#resumeBalanceBtn').addEventListener('click', function(){
+    var phone = qs('#payPhone').value.trim();
+    checkTicketBalance(phone).then(function(balance){
+      if (balance.remaining_seconds > 0) {
+        closePaymentModal();
+        openCallRoom(balance.ticket_code, balance.remaining_seconds, false);
+      }
+    }).catch(function(error){
+      var result = qs('#resumeBalanceResult');
+      if (result) { result.className = 'auth-error'; result.textContent = error.message; result.hidden = false; }
+    });
+  });
+  qs('#toggleMicBtn').addEventListener('click', function(){
+    if (!localMediaStream) return;
+    var enabled = false;
+    localMediaStream.getAudioTracks().forEach(function(track){ track.enabled = !track.enabled; enabled = track.enabled; });
+    qs('#toggleMicBtn').textContent = enabled ? 'Couper le micro' : 'Activer le micro';
+  });
+  qs('#toggleAudioOnlyBtn').addEventListener('click', function(){
+    audioOnlyMode = !audioOnlyMode;
+    qs('#callRoom').classList.toggle('audio-only', audioOnlyMode);
+    if (localMediaStream) localMediaStream.getVideoTracks().forEach(function(track){ track.enabled = !audioOnlyMode; });
+    qs('#toggleAudioOnlyBtn').textContent = audioOnlyMode ? 'Quitter le mode Audio Pur' : 'Mode Audio Pur';
+  });
+  qs('#hangupBtn').addEventListener('click', function(){ endCallRoom('user'); });
+  qs('#callChatForm').addEventListener('submit', function(event){
+    event.preventDefault();
+    var input = qs('#callChatInput');
+    var text = input.value.trim();
+    if (!text) return;
+    appendCallChatMessage(currentUser ? currentUser.handle : 'Vous', text, true);
+    wsCallSend({type:'chat:message', ticketCode:activeTicketCode, handle:currentUser ? currentUser.handle : 'Client', text:text});
+    input.value = '';
+  });
+}
+function refreshTopBar() {
+  var userPill = qs('#userPill');
+  var moncashPill = qs('#moncashPill');
+  var loginBtn = qs('#loginBtn');
+  var moncashBalance = qs('#moncashBalance');
+  var userHandle = qs('#userHandle');
+  var userRoleBadge = qs('#userRoleBadge');
+  if (currentUser) {
+    if (moncashBalance) moncashBalance.textContent = (currentUser.moncash_balance || 0).toFixed(2);
+    if (userHandle) userHandle.textContent = currentUser.handle;
+    if (userRoleBadge) userRoleBadge.textContent = currentUser.role;
+    if (userPill) userPill.hidden = false;
+    if (moncashPill) moncashPill.hidden = false;
+    if (loginBtn) { loginBtn.textContent = 'Espace Agent'; loginBtn.classList.add('btn-agent-access'); }
+  } else {
+    if (userPill) userPill.hidden = true;
+    if (moncashPill) moncashPill.hidden = true;
+    if (loginBtn) { loginBtn.textContent = 'Espace Agent'; loginBtn.classList.add('btn-agent-access'); }
+  }
+  qsa('#mainNav button').forEach(function(b){
+    b.classList.toggle('active', b.dataset.view === state.activeView);
+  });
+}
+function switchView(name) {
+  qsa('#app > .view').forEach(function(v){ v.classList.toggle('active', v.id === 'view-' + name); });
+  state.activeView = name;
+  refreshTopBar();
+  renderActiveView(name);
+}
+function renderActiveView(name) {
+  if (name === 'home') renderHome();
+  else if (name === 'agent') renderAgentView();
+}
+/* ---------- Agent View ---------- */
+function applyLanguage(lang) {
+  document.documentElement.lang = lang;
+  var dictionary = TRANSLATIONS[lang] || null;
+  if (!dictionary) {
+    qsa('[data-original-text]').forEach(function(el){ el.textContent = el.getAttribute('data-original-text'); el.removeAttribute('data-original-text'); });
+  } else {
+    qsa('[data-i18n]').forEach(function(el){
+      var key = el.getAttribute('data-i18n');
+      if (!el.getAttribute('data-original-text')) el.setAttribute('data-original-text', el.textContent.trim());
+      el.textContent = dictionary[key] || el.getAttribute('data-original-text');
+    });
+  }
+  try { localStorage.setItem('balart_language', lang); } catch (e) {}
 }
 
 function openAuthModal(mode) {
-  authMode = mode || 'login';
-  updateAuthModalMode();
-  qs('#authError').hidden = true;
-  qs('#authModal').hidden = false;
+  var modal = qs('#authModal');
+  if (!modal) return;
+  updateAuthModalMode(mode || 'login');
+  modal.hidden = false;
   qs('#authHandle').focus();
 }
-
 function closeAuthModal() {
-  qs('#authModal').hidden = true;
+  var modal = qs('#authModal');
+  if (modal) modal.hidden = true;
+  var error = qs('#authError');
+  if (error) error.hidden = true;
 }
-
-function updateAuthModalMode() {
-  qsa('.auth-toggle-btn').forEach((b) => b.classList.toggle('active', b.dataset.mode === authMode));
-  qs('#authModalTitle').textContent = authMode === 'login' ? 'Connexion' : 'Inscription';
-  qs('#authSubmitBtn').textContent = authMode === 'login' ? 'Se connecter' : "S'inscrire";
-  qs('#authEmailWrap').hidden = authMode === 'login';
-  qs('#authPassword').setAttribute('autocomplete', authMode === 'login' ? 'current-password' : 'new-password');
+function updateAuthModalMode(mode) {
+  authMode = mode;
+  qsa('.auth-toggle-btn').forEach(function(button){ button.classList.toggle('active', button.dataset.mode === mode); });
+  qs('#authEmailWrap').hidden = mode !== 'register';
+  qs('#authModalTitle').textContent = mode === 'register' ? 'Inscription' : 'Connexion';
+  qs('#authSubmitBtn').textContent = mode === 'register' ? 'Créer mon compte' : 'Se connecter';
 }
-
-async function handleAuthSubmit(e) {
-  e.preventDefault();
-  const handle = qs('#authHandle').value.trim();
-  const password = qs('#authPassword').value;
-  const email = qs('#authEmail').value.trim();
-  const errorBox = qs('#authError');
-  errorBox.hidden = true;
-
-  try {
-    const data = authMode === 'login'
-      ? await api('/api/auth/login', { method: 'POST', body: { handle, password } })
-      : await api('/api/auth/register', { method: 'POST', body: { handle, password, email: email || undefined } });
-
-    saveSession({
-      id: data.id,
-      handle: data.handle,
-      role: data.role || 'user',
-      lang: data.lang || 'fr',
-      moncash_balance: data.moncash_balance || 0,
-    }, data.token);
-
-    qs('#authForm').reset();
+function handleAuthSubmit(event) {
+  event.preventDefault();
+  var handle = qs('#authHandle').value.trim();
+  var password = qs('#authPassword').value;
+  var email = qs('#authEmail').value.trim();
+  var error = qs('#authError');
+  if (!handle || !password) { error.textContent = 'Handle et mot de passe requis.'; error.hidden = false; return; }
+  var path = authMode === 'register' ? '/api/auth/register' : '/api/auth/login';
+  var body = authMode === 'register'
+    ? {handle:handle, email:email, password:password, lang:document.documentElement.lang || 'fr'}
+    : {handle:handle, password:password};
+  api(path, {method:'POST', body:JSON.stringify(body)}).then(function(data){
+    currentUser = data;
+    if (data.token) saveSession(data);
     closeAuthModal();
     refreshTopBar();
-    renderActiveView();
-    toast(`Bienvenue, ${window.currentUser.handle} !`, 'success');
-  } catch (err) {
-    errorBox.textContent = err.message;
-    errorBox.hidden = false;
-  }
+    switchView('agent');
+  }).catch(function(err){ error.textContent = err.message; error.hidden = false; });
 }
-
-async function restoreSession() {
-  const stored = loadStoredSession();
+function doLogout() {
+  clearSession();
+  currentUser = null;
+  refreshTopBar();
+  switchView('home');
+  toast('Déconnexion effectuée.', 'success');
+}
+function restoreSession() {
+  var stored = loadStoredSession();
   if (!stored || !stored.token) return;
-  try {
-    const me = await api('/api/auth/me');
-    saveSession(me, stored.token);
-  } catch (e) {
-    clearSession();
-  }
+  currentUser = stored;
+  api('/api/auth/me').then(function(user){
+    currentUser = Object.assign({}, stored, user);
+    saveSession(currentUser);
+    refreshTopBar();
+  }).catch(function(){ clearSession(); currentUser = null; refreshTopBar(); });
 }
 
-function switchView(viewKey) {
-  state.activeView = viewKey;
-  qsa('#mainNav button').forEach((b) => b.classList.toggle('active', b.dataset.view === viewKey));
-  qsa('.view').forEach((v) => v.classList.toggle('active', v.id === `view-${viewKey}`));
-  renderActiveView();
+function loadAndRenderAgentCalls() {
+  fetch('/api/language/calls', {credentials:'same-origin'}).then(function(res){
+    if (!res.ok) throw new Error('Chargement des appels impossible');
+    return res.json();
+  }).then(function(calls){
+    state.languageCalls = calls;
+    var list = qs('#agentCallsList');
+    if (!list) return;
+    list.innerHTML = calls.length
+      ? '<div class="agent-calls-list">' + calls.map(function(call){
+          return '<div class="agent-call-row"><div><strong>' + esc(call.user_handle) + '</strong><br><small>' + esc(call.target_language) + ' · ' + esc(call.level) + '</small></div><div><span class="user-role-badge">' + esc(call.status) + '</span> <button type="button" class="primary small agent-answer-btn" data-call-id="' + call.id + '" data-user="' + esc(call.user_handle) + '">Décrocher</button></div></div>';
+        }).join('') + '</div>'
+      : '<div class="empty-state">Aucun appel en attente.</div>';
+  }).catch(function(error){ toast(error.message, 'danger'); });
 }
 
-function renderActiveView() {
-  switch (state.activeView) {
-    case 'home': return renderHome();
-    case 'education': return renderEducation();
-    case 'language': return renderLanguage();
-    case 'food': return renderFood();
-    case 'delivery': return renderDelivery();
-    case 'fashion': return renderFashion();
-    case 'admin': return renderAdmin();
-  }
-}
-
-/* ---------------------------------------------------------------------------
-   4. VUE ACCUEIL
-   ------------------------------------------------------------------------- */
-function renderHome() {
-  const el = qs('#view-home');
-  el.innerHTML = `
-    <div class="hero">
-      <h1>Bienvenue sur BAL'ART Production</h1>
-      <p>La plateforme unifiée : éducation créative, apprentissage des langues, marketplace culinaire,
-      livraison confidentielle et vitrine fashion — le tout connecté en temps réel.</p>
-    </div>
-    <div class="module-grid">
-      ${NAV_ITEMS.filter((i) => i.key !== 'home' && i.key !== 'admin').map((item) => `
-        <div class="module-card" data-view="${item.key}">
-          <span class="icon">${item.label.split(' ')[0]}</span>
-          <h3>${item.label.split(' ').slice(1).join(' ')}</h3>
-          <p>Explorez le module ${item.label.split(' ').slice(1).join(' ')} de BAL'ART Production.</p>
-        </div>
-      `).join('')}
-    </div>
-    <div id="homeDynamicAnchor"></div>
-  `;
-  qsa('.module-card', el).forEach((card) => card.addEventListener('click', () => switchView(card.dataset.view)));
-}
-
-/* ---------------------------------------------------------------------------
-   5. BALART EDUCATION
-   ------------------------------------------------------------------------- */
-async function loadCourses() {
-  try {
-    state.courses = await api('/api/courses');
-  } catch (e) {
-    state.courses = [];
-  }
-}
-
-function renderEducation() {
-  const el = qs('#view-education');
-  el.innerHTML = `
-    <div class="section-header">
-      <h2>🎓 BAL'ART Education</h2>
-      <button class="primary" id="newCourseBtn">+ Nouveau cours</button>
-    </div>
-    <div class="tabs">
-      <button class="tab-btn ${state.activeEduTab === 'free' ? 'active' : ''}" data-tab="free">Free</button>
-      <button class="tab-btn ${state.activeEduTab === 'premium' ? 'active' : ''}" data-tab="premium">Premium</button>
-      <button class="tab-btn ${state.activeEduTab === 'stream' ? 'active' : ''}" data-tab="stream">Espace Stream Prof</button>
-    </div>
-    <div id="eduTabContent"></div>
-  `;
-
-  qsa('.tab-btn', el).forEach((btn) => btn.addEventListener('click', () => {
-    state.activeEduTab = btn.dataset.tab;
-    renderEducation();
-  }));
-
-  qs('#newCourseBtn').addEventListener('click', () => createCourseFlow());
-
-  const content = qs('#eduTabContent');
-  if (state.activeEduTab === 'stream') {
-    renderStreamSpace(content);
+function renderAgentView() {
+  var status = qs('#agentStatus');
+  var welcome = qs('#agentWelcome');
+  if (currentUser && (currentUser.role === 'superadmin' || currentUser.role === 'teacher')) {
+    if (status) { status.textContent = 'EN LIGNE'; status.style.background = 'var(--emerald-soft)'; status.style.color = 'var(--emerald-dark)'; }
+    if (welcome) welcome.textContent = 'Bienvenue ' + esc(currentUser.handle) + ', vous êtes connecté en tant que conseiller.';
   } else {
-    renderCourseList(content, state.activeEduTab);
+    if (status) { status.textContent = 'HORS LIGNE'; status.style.background = ''; status.style.color = ''; }
+    if (welcome) welcome.textContent = 'Connectez-vous pour accéder à votre console d’agent.';
   }
+  loadAndRenderAgentCalls();
 }
-
-function renderCourseList(container, tier) {
-  const courses = state.courses.filter((c) => c.tier === tier);
-  container.innerHTML = `
-    <div class="course-list">
-      ${courses.length ? courses.map((c) => `
-        <div class="course-item" data-3d="auto">
-          <span class="tag ${c.tier}">${c.tier}</span>
-          ${c.stream_live ? '<div><span class="live-dot"></span><b>EN DIRECT</b></div>' : ''}
-          <h3>${esc(c.title)}</h3>
-          <p>${esc(c.description || 'Aucune description.')}</p>
-          <p><small>Instructeur : ${esc(c.instructor_handle || 'N/A')} — ${c.price > 0 ? c.price.toFixed(2) + ' HTG' : 'Gratuit'}</small></p>
-          <button class="ghost" data-enroll="${c.id}">S'inscrire</button>
-        </div>
-      `).join('') : '<div class="empty-state">Aucun cours dans cette catégorie pour le moment.</div>'}
-    </div>
-  `;
-  qsa('[data-enroll]', container).forEach((btn) => btn.addEventListener('click', () => enrollCourse(btn.dataset.enroll)));
+/* ---------- Call Console ---------- */
+function startCall(plan) {
+  var consoleEl = qs('#callConsole');
+  var meta = qs('#callMeta');
+  callElapsed = 0;
+  callRemainingSeconds = plan.minutes * 60;
+  meta.textContent = 'Forfait ' + plan.name + ' · ' + plan.minutes + ' min restantes';
+  consoleEl.hidden = false;
+  consoleEl.scrollIntoView({behavior:'smooth'});
+  updateCallDisplay();
+  callInterval = setInterval(function(){
+    callElapsed++;
+    callRemainingSeconds--;
+    updateCallDisplay();
+    if (callRemainingSeconds <= 0) endCall('timeout');
+  }, 1000);
 }
-
-async function createCourseFlow() {
-  if (!requireAuth()) return;
-  const title = prompt("Titre du cours :");
-  if (!title) return;
-  const tier = confirm('OK = Premium, Annuler = Free') ? 'premium' : 'free';
-  const price = tier === 'premium' ? Number(prompt('Prix (HTG) :', '25') || 0) : 0;
-  try {
-    const course = await api('/api/courses', { method: 'POST', body: { title, tier, price, instructor_handle: window.currentUser.handle } });
-    state.courses.unshift(course);
-    toast('Cours créé avec succès', 'success');
-    renderEducation();
-  } catch (e) {
-    toast(e.message, 'error');
-  }
+function updateCallDisplay() {
+  var timer = qs('#callTimer');
+  var meta = qs('#callMeta');
+  var plan = PLANS.find(function(p){ return p.id === selectedPlanId; });
+  var mm = String(Math.floor(callElapsed / 60)).padStart(2, '0');
+  var ss = String(callElapsed % 60).padStart(2, '0');
+  timer.textContent = mm + ':' + ss;
+  var remM = Math.max(0, Math.ceil(callRemainingSeconds / 60));
+  if (plan) meta.textContent = 'Forfait ' + plan.name + ' · ' + remM + ' min restante(s)';
 }
-
-async function enrollCourse(courseId) {
-  if (!requireAuth()) return;
-  try {
-    await api(`/api/courses/${courseId}/enroll`, { method: 'POST', body: { user_handle: window.currentUser.handle } });
-    toast('Inscription réussie !', 'success');
-  } catch (e) {
-    toast(e.message, 'error');
-  }
+function endCall(reason) {
+  if (callInterval) { clearInterval(callInterval); callInterval = null; }
+  qs('#callConsole').hidden = true;
+  var remainingMinutes = Math.max(0, Math.ceil(callRemainingSeconds / 60));
+  try { localStorage.setItem('balart_remaining_minutes', String(remainingMinutes)); } catch (e) {}
+  var msg = 'Appel termine. ';
+  if (reason === 'timeout') msg += 'Duree ecoulee. ';
+  else if (reason === 'user') msg += 'Vous avez raccroche. ';
+  msg += remainingMinutes + ' minute(s) restante(s) sauvegardee(s).';
+  toast(msg, 'success');
+  selectedPlanId = null;
+  selectedProvider = null;
 }
-
-function renderStreamSpace(container) {
-  const liveCourse = state.courses.find((c) => c.stream_live) || state.courses[0];
-  state.activeChatCourseId = liveCourse ? liveCourse.id : 'global';
-
-  container.innerHTML = `
-    <div class="stream-layout">
-      <div>
-        <div class="stream-player">
-          ${liveCourse && liveCourse.stream_live ? '<span class="live-dot"></span><b>EN DIRECT</b>' : '<b>Aucun stream actif</b>'}
-          <div>${esc(liveCourse ? liveCourse.title : 'Espace Stream Prof')}</div>
-        </div>
-        <div class="admin-panel-actions" style="margin-top:12px;">
-          ${liveCourse ? `<button class="primary" id="toggleStreamBtn">${liveCourse.stream_live ? 'Arrêter le direct' : 'Démarrer le direct'}</button>` : ''}
-        </div>
-      </div>
-      <div class="chat-box">
-        <div class="chat-messages" id="chatMessages"></div>
-        <div class="chat-input-row">
-          <input type="text" id="chatInput" placeholder="Écrire dans le chat..." />
-          <button class="primary" id="chatSendBtn">Envoyer</button>
-        </div>
-      </div>
-    </div>
-  `;
-
-  const streamBtn = qs('#toggleStreamBtn');
-  if (streamBtn) {
-    streamBtn.addEventListener('click', async () => {
-      try {
-        const updated = await api(`/api/courses/${liveCourse.id}/stream`, { method: 'POST', body: { live: !liveCourse.stream_live } });
-        const idx = state.courses.findIndex((c) => c.id === updated.id);
-        if (idx >= 0) state.courses[idx] = updated;
-        renderEducation();
-      } catch (e) { toast(e.message, 'error'); }
-    });
-  }
-
-  qs('#chatSendBtn').addEventListener('click', sendChatMessage);
-  qs('#chatInput').addEventListener('keydown', (e) => { if (e.key === 'Enter') sendChatMessage(); });
-}
-
-function sendChatMessage() {
-  if (!requireAuth()) return;
-  const input = qs('#chatInput');
-  const text = input.value.trim();
-  if (!text) return;
-  wsSend({ type: 'chat:message', courseId: state.activeChatCourseId, handle: window.currentUser.handle, text });
-  input.value = '';
-}
-
-function appendChatMessage(msg) {
-  const box = qs('#chatMessages');
-  if (!box) return;
-  const line = document.createElement('div');
-  line.className = 'chat-msg';
-  line.innerHTML = `<b>${esc(msg.handle)}:</b> ${esc(msg.text)}`;
-  box.appendChild(line);
-  box.scrollTop = box.scrollHeight;
-}
-
-/* ---------------------------------------------------------------------------
-   6. BALART LANGUAGE
-   ------------------------------------------------------------------------- */
-function renderLanguage() {
-  const el = qs('#view-language');
-  el.innerHTML = `
-    <div class="section-header"><h2>🗣️ BAL'ART Language</h2></div>
-    <div class="grid-2">
-      <div class="card">
-        <h3>Formulaire d'examen de niveau</h3>
-        <form class="stack" id="langExamForm">
-          <label>Langue cible
-            <select name="target_language">
-              <option value="en">Anglais</option>
-              <option value="fr">Français</option>
-              <option value="es">Espagnol</option>
-              <option value="ht">Créole Haïtien</option>
-            </select>
-          </label>
-          <label>Niveau estimé
-            <select name="level">
-              <option value="débutant">Débutant</option>
-              <option value="intermédiaire">Intermédiaire</option>
-              <option value="avancé">Avancé</option>
-            </select>
-          </label>
-          <button class="primary" type="submit">📞 Appeler un agent maintenant</button>
-        </form>
-      </div>
-      <div class="card">
-        <h3>Appels récents</h3>
-        <div id="languageCallsList"></div>
-      </div>
-    </div>
-  `;
-
-  qs('#langExamForm').addEventListener('submit', async (e) => {
-    e.preventDefault();
-    if (!requireAuth()) return;
-    const form = new FormData(e.target);
-    try {
-      const call = await api('/api/language/calls', {
-        method: 'POST',
-        body: {
-          user_handle: window.currentUser.handle,
-          target_language: form.get('target_language'),
-          level: form.get('level'),
-        },
-      });
-      state.languageCalls.unshift(call);
-      toast('Appel déclenché — un agent va vous contacter', 'success');
-      renderLanguageCallsList();
-    } catch (err) {
-      toast(err.message, 'error');
-    }
+/* ---------- Payment Modal ---------- */
+function openPaymentModal(planId) {
+  var plan = PLANS.find(function(p){ return p.id === planId; });
+  if (!plan) return;
+  selectedPlanId = planId;
+  selectedProvider = null;
+  var selector = qs('#paymentPlanSelector');
+  selector.innerHTML = PLANS.map(function(p){
+    return '<button type="button" class="plan-card' + (p.popular ? ' popular' : '') + ' ' + (p.id === planId ? 'selected' : '') + '" data-plan="' + p.id + '" style="margin:0;cursor:pointer;">'
+      + (p.popular ? '<div class="plan-badge">Le plus choisi</div>' : '')
+      + '<h3 class="plan-name">' + esc(p.name) + '</h3>'
+      + '<div class="plan-price">' + p.price + ' <small>HTG</small></div>'
+      + '<div class="plan-minutes">' + p.minutes + ' min</div>'
+      + '</button>';
+  }).join('');
+  qsa('#paymentPlanSelector button').forEach(function(b){
+    b.addEventListener('click', function(){ selectPlan(b.dataset.plan); });
   });
-
-  renderLanguageCallsList();
+  qs('#payPhone').value = '';
+  qs('#payError').hidden = true;
+  updateProviderButtons();
+  qs('#payLaunchBtn').disabled = false;
+  qs('#payLaunchBtn').textContent = 'Lancer l\u0027appel';
+  qs('#paymentModal').hidden = false;
 }
-
-function renderLanguageCallsList() {
-  const container = qs('#languageCallsList');
-  if (!container) return;
-  container.innerHTML = state.languageCalls.length
-    ? state.languageCalls.slice(0, 8).map((c) => `
-        <div class="course-item">
-          <span class="tag">${esc(c.status || 'pending')}</span>
-          <p><b>${esc(c.user_handle)}</b> → ${esc(c.target_language)} (${esc(c.level)})</p>
-        </div>
-      `).join('')
-    : '<div class="empty-state">Aucun appel pour le moment.</div>';
+function closePaymentModal() {
+  qs('#paymentModal').hidden = true;
+  selectedProvider = null;
 }
-
-/* ---------------------------------------------------------------------------
-   7. BALART FOOD (marketplace + commission 20%)
-   ------------------------------------------------------------------------- */
-async function loadFoodProducts() {
-  try { state.foodProducts = await api('/api/food/products'); } catch (e) { state.foodProducts = []; }
-}
-
-function renderFood() {
-  const el = qs('#view-food');
-  el.innerHTML = `
-    <div class="section-header">
-      <h2>🍲 BAL'ART Food</h2>
-      <button class="primary" id="sellProductBtn">+ Vendre mon produit</button>
-    </div>
-    <p><small>Commission plateforme : 20% (créditée automatiquement au vendeur sur MonCash après commission)</small></p>
-    <div class="product-list" id="foodProductList"></div>
-  `;
-  qs('#sellProductBtn').addEventListener('click', sellProductFlow);
-  renderFoodProductList();
-}
-
-function renderFoodProductList() {
-  const container = qs('#foodProductList');
-  if (!container) return;
-  container.innerHTML = state.foodProducts.length
-    ? state.foodProducts.map((p) => `
-        <div class="product-item" data-3d="auto">
-          <span class="tag">${p.image_emoji || '🍽️'} ${esc(p.seller_handle)}</span>
-          <h3>${esc(p.name)}</h3>
-          <p>${esc(p.description || '')}</p>
-          <p><b>${p.price.toFixed(2)} HTG</b> — Stock : ${p.stock}</p>
-          <button class="ghost" data-buy="${p.id}" ${p.stock <= 0 ? 'disabled' : ''}>Acheter</button>
-        </div>
-      `).join('')
-    : '<div class="empty-state">Aucun produit publié pour le moment.</div>';
-
-  qsa('[data-buy]', container).forEach((btn) => btn.addEventListener('click', () => buyProduct(btn.dataset.buy)));
-}
-
-async function sellProductFlow() {
-  if (!requireAuth()) return;
-  const name = prompt('Nom du produit :');
-  if (!name) return;
-  const price = Number(prompt('Prix (HTG) :', '10') || 0);
-  const stock = Number(prompt('Stock disponible :', '5') || 0);
-  try {
-    const product = await api('/api/food/products', {
-      method: 'POST',
-      body: { seller_handle: window.currentUser.handle, name, price, stock, image_emoji: '🍛' },
-    });
-    state.foodProducts.unshift(product);
-    toast('Produit publié sur le marketplace', 'success');
-    renderFoodProductList();
-  } catch (e) {
-    toast(e.message, 'error');
-  }
-}
-
-async function buyProduct(id) {
-  if (!requireAuth()) return;
-  try {
-    const result = await api(`/api/food/products/${id}/purchase`, { method: 'POST', body: { buyer_handle: window.currentUser.handle, quantity: 1 } });
-    toast(`Achat effectué — commission plateforme : ${result.commission.toFixed(2)} HTG`, 'success');
-    await loadFoodProducts();
-    renderFoodProductList();
-  } catch (e) {
-    toast(e.message, 'error');
-  }
-}
-
-/* ---------------------------------------------------------------------------
-   8. BALART LIVRAISON & FASHION
-   ------------------------------------------------------------------------- */
-async function loadDeliveryRequests() {
-  try { state.deliveryRequests = await api('/api/delivery/requests'); } catch (e) { state.deliveryRequests = []; }
-}
-
-function renderDelivery() {
-  const el = qs('#view-delivery');
-  el.innerHTML = `
-    <div class="section-header"><h2>🚚 BAL'ART Livraison</h2></div>
-    <div class="grid-2">
-      <div class="card">
-        <h3>Formulaire d'expédition confidentiel</h3>
-        <form class="stack" id="deliveryForm">
-          <input type="text" name="origin" placeholder="Adresse d'origine" required />
-          <input type="text" name="destination" placeholder="Adresse de destination" required />
-          <textarea name="package_desc" placeholder="Description du colis (confidentiel)"></textarea>
-          <button class="primary" type="submit">🔒 Envoyer la demande</button>
-        </form>
-      </div>
-      <div class="card">
-        <h3>Demandes récentes</h3>
-        <div class="delivery-list" id="deliveryList"></div>
-      </div>
-    </div>
-  `;
-
-  qs('#deliveryForm').addEventListener('submit', async (e) => {
-    e.preventDefault();
-    if (!requireAuth()) return;
-    const form = new FormData(e.target);
-    try {
-      const reqRow = await api('/api/delivery/requests', {
-        method: 'POST',
-        body: {
-          sender_handle: window.currentUser.handle,
-          origin: form.get('origin'),
-          destination: form.get('destination'),
-          package_desc: form.get('package_desc'),
-          confidential: true,
-        },
-      });
-      state.deliveryRequests.unshift(reqRow);
-      toast('Demande de livraison envoyée (confidentielle)', 'success');
-      e.target.reset();
-      renderDeliveryList();
-    } catch (err) {
-      toast(err.message, 'error');
-    }
+function selectPlan(planId) {
+  selectedPlanId = planId;
+  qsa('#paymentPlanSelector button').forEach(function(b){
+    b.classList.toggle('selected', b.dataset.plan === planId);
   });
-
-  renderDeliveryList();
 }
-
-function renderDeliveryList() {
-  const container = qs('#deliveryList');
-  if (!container) return;
-  container.innerHTML = state.deliveryRequests.length
-    ? state.deliveryRequests.slice(0, 8).map((d) => `
-        <div class="course-item">
-          <span class="tag">${esc(d.status)}</span>
-          <p>${esc(d.origin)} → ${esc(d.destination)}</p>
-          <p><small>🔒 Confidentiel — par ${esc(d.sender_handle)}</small></p>
-        </div>
-      `).join('')
-    : '<div class="empty-state">Aucune demande pour le moment.</div>';
+function selectProvider(p) {
+  selectedProvider = p;
+  updateProviderButtons();
 }
-
-const FASHION_SHOWCASE = [
-  { emoji: '👗', name: 'Robe Aquarelle', price: 45 },
-  { emoji: '👕', name: 'T-shirt BAL\'ART', price: 18 },
-  { emoji: '🧥', name: 'Veste Artisanale', price: 60 },
-  { emoji: '👜', name: 'Sac Brodé', price: 32 },
-  { emoji: '🧢', name: 'Casquette Signature', price: 15 },
-  { emoji: '👠', name: 'Chaussures Édition Limitée', price: 55 },
-];
-
-function renderFashion() {
-  const el = qs('#view-fashion');
-  el.innerHTML = `
-    <div class="section-header"><h2>👗 BAL'ART Fashion — Showcase</h2></div>
-    <div class="product-list">
-      ${FASHION_SHOWCASE.map((f) => `
-        <div class="product-item" data-3d="auto">
-          <span class="icon" style="font-size:2rem;">${f.emoji}</span>
-          <h3>${esc(f.name)}</h3>
-          <p><b>${f.price.toFixed(2)} HTG</b></p>
-        </div>
-      `).join('')}
-    </div>
-  `;
+function updateProviderButtons() {
+  qs('#payMonCash').classList.toggle('selected', selectedProvider === 'moncash');
+  qs('#payNatCash').classList.toggle('selected', selectedProvider === 'natcash');
 }
-
-/* ---------------------------------------------------------------------------
-   9. DYNAMIC SECTION ENGINE (Admin)
-   ------------------------------------------------------------------------- */
-async function loadSections() {
-  try { state.sections = await api('/api/sections'); } catch (e) { state.sections = []; }
-}
-
-const ROLE_OPTIONS = ['superadmin', 'teacher', 'student', 'vendor', 'user'];
-
-async function renderAdmin() {
-  const el = qs('#view-admin');
-
-  if (!window.currentUser || window.currentUser.role !== 'superadmin') {
-    el.innerHTML = '<div class="empty-state">🔒 Accès réservé au SuperAdmin. Connectez-vous avec un compte autorisé.</div>';
+async function launchCall() {
+  var phone = qs('#payPhone').value.trim();
+  var errEl = qs('#payError');
+  var normalizedPhone = phone.replace(/\s+/g, '');
+  if (!/^(?:\+?509)?[2-4]\d{7}$/.test(normalizedPhone)) {
+    errEl.textContent = 'Numéro invalide (format Haïti : +509XXXXXXXX).';
+    errEl.hidden = false;
     return;
   }
-
-  el.innerHTML = `
-    <div class="section-header">
-      <h2>🛠️ Panneau Admin</h2>
-      <button class="primary" id="addSectionBtn">+ Ajouter une section</button>
-    </div>
-    <p><small>SuperAdmin : ${esc(window.currentUser.handle)} — étendez l'interface dynamiquement sans redéploiement.</small></p>
-
-    <div class="card">
-      <h3>👥 Utilisateurs enregistrés</h3>
-      <div id="usersTableWrap" class="table-scroll"><div class="empty-state">Chargement...</div></div>
-    </div>
-
-    <div id="dynamicSectionsAdminList"></div>
-  `;
-  qs('#addSectionBtn').addEventListener('click', addSectionFlow);
-  renderDynamicSectionsEverywhere();
-  await loadAndRenderUsers();
-}
-
-async function loadAndRenderUsers() {
-  const wrap = qs('#usersTableWrap');
-  if (!wrap) return;
+  if (!selectedProvider) {
+    errEl.textContent = 'Choisissez MonCash ou NatCash.';
+    errEl.hidden = false;
+    return;
+  }
+  var plan = PLANS.find(function(p){ return p.id === selectedPlanId; });
+  if (!plan) return;
+  var providerName = selectedProvider === 'moncash' ? 'MonCash' : 'NatCash';
+  var btn = qs('#payLaunchBtn');
+  btn.disabled = true;
+  btn.textContent = 'Paiement ' + providerName + ' en cours…';
   try {
-    const users = await api('/api/users');
-    wrap.innerHTML = `
-      <table class="users-table">
-        <thead>
-          <tr><th>Handle</th><th>Email</th><th>Rôle</th><th>Solde MonCash</th><th>Actions</th></tr>
-        </thead>
-        <tbody>
-          ${users.map((u) => `
-            <tr>
-              <td>${esc(u.handle)}</td>
-              <td>${esc(u.email || '—')}</td>
-              <td>
-                <select class="role-select" data-handle="${esc(u.handle)}">
-                  ${ROLE_OPTIONS.map((r) => `<option value="${r}" ${r === u.role ? 'selected' : ''}>${r}</option>`).join('')}
-                </select>
-              </td>
-              <td>${Number(u.moncash_balance).toFixed(2)} HTG</td>
-              <td>
-                <button class="ghost small" data-save-role="${esc(u.handle)}">Enregistrer</button>
-                <button class="danger" data-delete-user="${esc(u.handle)}" ${u.handle === 'superadmin' ? 'disabled title="Compte protégé"' : ''}>Supprimer</button>
-              </td>
-            </tr>
-          `).join('')}
-        </tbody>
-      </table>
-    `;
-    qsa('[data-save-role]', wrap).forEach((btn) => btn.addEventListener('click', () => updateUserRole(btn.dataset.saveRole)));
-    qsa('[data-delete-user]', wrap).forEach((btn) => btn.addEventListener('click', () => deleteUser(btn.dataset.deleteUser)));
-  } catch (e) {
-    wrap.innerHTML = `<div class="empty-state">Erreur de chargement : ${esc(e.message)}</div>`;
+    var confirmation = await initAndConfirmSandboxPayment(normalizedPhone, selectedProvider, plan);
+    closePaymentModal();
+    openCallRoom(confirmation.ticket.ticket_code, confirmation.ticket.remaining_seconds, false);
+    toast(providerName + ' Sandbox confirmé — ticket ' + confirmation.ticket.ticket_code, 'success');
+  } catch (error) {
+    errEl.className = 'auth-error';
+    errEl.textContent = error.message || 'Paiement impossible.';
+    errEl.hidden = false;
+    btn.disabled = false;
+    btn.textContent = 'Lancer l\'appel';
   }
 }
-
-async function updateUserRole(handle) {
-  const wrap = qs('#usersTableWrap');
-  const select = wrap && wrap.querySelector(`.role-select[data-handle="${CSS.escape(handle)}"]`);
-  if (!select) return;
-  const role = select.value;
-  try {
-    await api(`/api/users/${encodeURIComponent(handle)}/role`, { method: 'PUT', body: { role } });
-    toast(`Rôle de ${handle} mis à jour : ${role}`, 'success');
-    if (window.currentUser.handle === handle) {
-      window.currentUser.role = role;
-      refreshTopBar();
-    }
-  } catch (e) {
-    toast(e.message, 'error');
-  }
-}
-
-async function deleteUser(handle) {
-  if (!confirm(`Supprimer le compte "${handle}" ?`)) return;
-  try {
-    await api(`/api/users/${encodeURIComponent(handle)}`, { method: 'DELETE' });
-    toast(`Utilisateur ${handle} supprimé`, 'success');
-    await loadAndRenderUsers();
-  } catch (e) {
-    toast(e.message, 'error');
-  }
-}
-
-async function addSectionFlow() {
-  if (!requireAuth()) return;
-  const title = prompt('Titre de la nouvelle section :');
-  if (!title) return;
-  const key = title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/(^-|-$)/g, '') || `section-${Date.now()}`;
-  const icon = prompt('Icône (emoji) :', '✨') || '✨';
-  const content = prompt('Contenu / description :', '') || '';
-  try {
-    const section = await api('/api/sections', { method: 'POST', body: { key, title, icon, content, created_by: window.currentUser.handle } });
-    if (!state.sections.find((s) => s.id === section.id)) state.sections.push(section);
-    toast('Section ajoutée dynamiquement', 'success');
-    renderDynamicSectionsEverywhere();
-  } catch (e) {
-    toast(e.message, 'error');
-  }
-}
-
-function renderDynamicSectionsEverywhere() {
-  const html = state.sections.map((s) => `
-    <div class="dynamic-section" data-section-key="${esc(s.key)}">
-      <h3>${esc(s.icon)} ${esc(s.title)}</h3>
-      <p>${esc(s.content || '')}</p>
-      <small>Ajoutée par ${esc(s.created_by)}</small>
-    </div>
-  `).join('');
-
-  const mainAnchor = qs('#dynamicSections');
-  if (mainAnchor) mainAnchor.innerHTML = html;
-
-  const adminList = qs('#dynamicSectionsAdminList');
-  if (adminList) adminList.innerHTML = html || '<div class="empty-state">Aucune section personnalisée pour le moment.</div>';
-}
-
-/* ---------------------------------------------------------------------------
-   10. WEBSOCKET (hub temps réel unifié)
-   ------------------------------------------------------------------------- */
-function connectWebSocket() {
-  const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
-  const url = `${proto}//${location.host}/ws`;
-  const ws = new WebSocket(url);
+function connectCallWebSocket() {
+  if (state.ws && state.ws.readyState <= 1) return state.ws;
+  var protocol = location.protocol === 'https:' ? 'wss:' : 'ws:';
+  var ws = new WebSocket(protocol + '//' + location.host + '/ws');
   state.ws = ws;
-
-  ws.addEventListener('open', () => {
-    console.log('[WS] Connecté au hub BAL\'ART Production');
+  ws.addEventListener('open', function(){
+    var pill = qs('#wsStatusPill');
+    var text = qs('#wsStatusText');
+    if (pill) pill.className = 'ws-status-pill';
+    if (text) text.textContent = '● Agents en ligne';
   });
-
-  ws.addEventListener('message', (event) => {
-    let data;
+  ws.addEventListener('message', function(event){
+    var data = {};
     try { data = JSON.parse(event.data); } catch (e) { return; }
-    handleWsMessage(data);
+    handleCallWebSocketMessage(data);
   });
-
-  ws.addEventListener('close', () => {
-    setTimeout(connectWebSocket, 2000);
+  ws.addEventListener('close', function(){
+    var pill = qs('#wsStatusPill');
+    var text = qs('#wsStatusText');
+    if (pill) pill.className = 'ws-status-pill connecting';
+    if (text) text.textContent = 'Connexion réelle…';
   });
-
-  ws.addEventListener('error', () => ws.close());
+  return ws;
 }
 
-function wsSend(payload) {
-  if (state.ws && state.ws.readyState === WebSocket.OPEN) {
-    state.ws.send(JSON.stringify(payload));
-  } else {
-    toast('Connexion temps réel indisponible — nouvelle tentative...', 'error');
+function wsCallSend(payload) {
+  var ws = connectCallWebSocket();
+  if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(payload));
+  else ws.addEventListener('open', function(){ ws.send(JSON.stringify(payload)); }, { once:true });
+}
+
+function handleCallWebSocketMessage(data) {
+  if (data.ticketCode && activeTicketCode && data.ticketCode !== activeTicketCode) return;
+  if (data.type === 'webrtc:offer' && peerConnection) {
+    peerConnection.setRemoteDescription(new RTCSessionDescription(data.offer)).then(function(){
+      return peerConnection.createAnswer();
+    }).then(function(answer){
+      return peerConnection.setLocalDescription(answer);
+    }).then(function(){
+      wsCallSend({type:'webrtc:answer', ticketCode:activeTicketCode, answer:peerConnection.localDescription});
+    }).catch(function(error){ toast(error.message || 'Erreur WebRTC.', 'danger'); });
+  } else if (data.type === 'webrtc:answer' && peerConnection) {
+    peerConnection.setRemoteDescription(new RTCSessionDescription(data.answer)).catch(function(error){ toast(error.message, 'danger'); });
+  } else if (data.type === 'webrtc:ice' && peerConnection && data.candidate) {
+    peerConnection.addIceCandidate(new RTCIceCandidate(data.candidate)).catch(function(){ });
+  } else if (data.type === 'call:accept') {
+    qs('#callRoomStatus').textContent = 'Conseiller connecté';
+  } else if (data.type === 'call:hangup') {
+    endCallRoom('remote');
+  } else if (data.type === 'call:seconds') {
+    activeCallSeconds = Math.max(0, Number(data.remainingSeconds) || 0);
+  } else if (data.type === 'chat:message' && callRoomOpen) {
+    if (data.ticketCode && activeTicketCode && data.ticketCode !== activeTicketCode) return;
+    appendCallChatMessage(data.handle || 'Conseiller', data.text, false);
   }
 }
-
-function handleWsMessage(data) {
-  switch (data.type) {
-    case 'welcome':
-      break;
-    case 'chat:message':
-      appendChatMessage(data);
-      break;
-    case 'language:call_incoming':
-      if (window.currentUser && window.currentUser.role === 'superadmin') {
-        toast(`📞 Appel entrant : ${data.userHandle || data.user_handle} → ${data.targetLanguage || data.target_language}`, 'success');
-      }
-      break;
-    case 'user:role_updated':
-      if (window.currentUser && window.currentUser.handle === data.handle) {
-        window.currentUser.role = data.role;
-        refreshTopBar();
-        toast(`Votre rôle a été mis à jour : ${data.role}`, 'success');
-      }
-      if (state.activeView === 'admin') loadAndRenderUsers();
-      break;
-    case 'user:deleted':
-      if (window.currentUser && window.currentUser.handle === data.handle) {
-        clearSession();
-        refreshTopBar();
-        switchView('home');
-        toast('Votre compte a été supprimé par un administrateur', 'error');
-      } else if (state.activeView === 'admin') {
-        loadAndRenderUsers();
-      }
-      break;
-    case 'language:call_ack':
-      toast(data.message, 'success');
-      break;
-    case 'food:purchase':
-      if (state.activeView === 'food') { loadFoodProducts().then(renderFoodProductList); }
-      break;
-    case 'food:product_added':
-      if (!state.foodProducts.find((p) => p.id === data.product.id)) {
-        state.foodProducts.unshift(data.product);
-        if (state.activeView === 'food') renderFoodProductList();
-      }
-      break;
-    case 'course:stream_status':
-      loadCourses().then(() => { if (state.activeView === 'education') renderEducation(); });
-      break;
-    case 'section:added':
-      if (!state.sections.find((s) => s.id === data.section.id)) {
-        state.sections.push(data.section);
-        renderDynamicSectionsEverywhere();
-      }
-      break;
-    default:
-      break;
-  }
+function bootstrap() {
+  initTopBar();
+  restoreSession();
+  var savedLang = null;
+  try { savedLang = localStorage.getItem('balart_language'); } catch (e) {}
+  var langSelect = qs('#langSelect');
+  if (savedLang && langSelect) langSelect.value = savedLang;
+  if (savedLang) applyLanguage(savedLang);
+  renderHome();
+  refreshTopBar();
+  connectCallWebSocket();
 }
 
-/* ---------------------------------------------------------------------------
-   11. MOTEUR 3D RÉUTILISABLE (Balart3DEngine)
-   ---------------------------------------------------------------------------
-   Le dock de contact flottant, la mascotte de fond synchronisée au scroll et
-   l'oscillation continue des cartes [data-3d="auto"] sont fournis par
-   public/balart_3d_engine.js. L'application ne fait que brancher son propre
-   comportement métier (auth + envoi WebSocket) via le callback onSubmit.
-   ------------------------------------------------------------------------- */
-function init3DEngine() {
-  if (typeof window.Balart3DEngine === 'undefined') return;
-  window.Balart3DEngine.init({
-    contactOptions: {
-      logoRenderer: renderLogo,
-      logoSize: 34,
-      onSubmit(text) {
-        if (!requireAuth()) return false;
-        wsSend({ type: 'chat:message', courseId: 'contact', handle: window.currentUser.handle, text: `[Contact] ${text}` });
-        return true;
-      },
-    },
+/* ---------- Resume Balance ---------- */
+function checkTicketBalance(phone) {
+  var normalized = String(phone || '').replace(/\s+/g, '');
+  var result = qs('#resumeBalanceResult');
+  if (!normalized) {
+    if (result) { result.className = 'auth-error'; result.textContent = 'Saisissez votre numéro pour reprendre un appel.'; result.hidden = false; }
+    return Promise.reject(new Error('Numéro requis'));
+  }
+  return fetch('/api/tickets/balance/' + encodeURIComponent(normalized), {credentials:'same-origin'}).then(function(res){
+    if (!res.ok) throw new Error('Solde indisponible');
+    return res.json();
+  }).then(function(balance){
+    if (result) {
+      result.hidden = false;
+      if (balance.remaining_seconds > 0) {
+        result.className = 'resume-balance-success';
+        result.textContent = 'Solde trouvé : ' + balance.remaining_minutes + ' minute(s) — ticket ' + balance.ticket_code;
+        activeTicketCode = balance.ticket_code;
+        activeCallSeconds = balance.remaining_seconds;
+      } else {
+        result.className = 'auth-error';
+        result.textContent = 'Aucune minute disponible pour ce numéro.';
+      }
+    }
+    return balance;
   });
 }
 
-/* ---------------------------------------------------------------------------
-   12. BOOTSTRAP
-   ------------------------------------------------------------------------- */
-function safeCall(fn, label) {
+async function initAndConfirmSandboxPayment(phone, operator, plan) {
+  var init = await api('/api/payment/init', {
+    method:'POST', body:JSON.stringify({phone:phone, operator:operator, minutes:plan.minutes, amount_htg:plan.price})
+  });
+  activeTicketCode = init.ticket_code;
+  activeCallSeconds = plan.minutes * 60;
+  qs('#payError').hidden = false;
+  qs('#payError').className = 'resume-balance-success';
+  qs('#payError').textContent = 'Confirmation Sandbox — ticket ' + init.ticket_code;
+  var confirm = await api('/api/payment/confirm', {
+    method:'POST', body:JSON.stringify({ticket_code:init.ticket_code})
+  });
+  if (!confirm.confirmed) throw new Error('Confirmation de paiement échouée');
+  return confirm;
+}
+
+function openCallRoom(ticketCode, seconds, agentMode) {
+  activeTicketCode = ticketCode;
+  activeCallSeconds = Number(seconds) || 0;
+  callRoomOpen = true;
+  var room = qs('#callRoom');
+  room.hidden = false;
+  room.classList.remove('audio-only');
+  audioOnlyMode = false;
+  qs('#callRoomTicket').textContent = 'Ticket ' + ticketCode;
+  qs('#callRoomStatus').textContent = agentMode ? 'Appel agent prêt' : 'Connexion à votre conseiller…';
+  qs('#callRoomTimer').textContent = formatCallSeconds(activeCallSeconds);
+  closePaymentModal();
+  startCallMedia(agentMode);
+  startCallRoomTimer();
+  connectCallWebSocket();
+  wsCallSend({type:'call:accept', ticketCode:ticketCode, remainingSeconds:activeCallSeconds});
+}
+
+function formatCallSeconds(seconds) {
+  var value = Math.max(0, Math.floor(seconds));
+  var mm = String(Math.floor(value / 60)).padStart(2, '0');
+  var ss = String(value % 60).padStart(2, '0');
+  return mm + ':' + ss;
+}
+
+async function startCallMedia(agentMode) {
   try {
-    fn();
-  } catch (err) {
-    // Une étape d'initialisation ne doit jamais bloquer les suivantes (ex. la
-    // NavBar doit rester utilisable même si un composant annexe échoue).
-    console.error(`[Bootstrap] Échec de l'étape "${label}" :`, err);
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+      qs('#callRoomStatus').textContent = 'WebRTC disponible uniquement via HTTPS ou localhost';
+      return;
+    }
+    localMediaStream = await navigator.mediaDevices.getUserMedia({audio:true, video:!audioOnlyMode});
+    qs('#localVideo').srcObject = localMediaStream;
+    peerConnection = new RTCPeerConnection({iceServers:[{urls:'stun:stun.l.google.com:19302'}]});
+    localMediaStream.getTracks().forEach(function(track){ peerConnection.addTrack(track, localMediaStream); });
+    peerConnection.onicecandidate = function(event){
+      if (event.candidate) wsCallSend({type:'webrtc:ice', ticketCode:activeTicketCode, candidate:event.candidate});
+    };
+    peerConnection.ontrack = function(event){ qs('#remoteVideo').srcObject = event.streams[0]; };
+    if (!agentMode) {
+      var offer = await peerConnection.createOffer();
+      await peerConnection.setLocalDescription(offer);
+      wsCallSend({type:'webrtc:offer', ticketCode:activeTicketCode, offer:peerConnection.localDescription});
+    }
+  } catch (error) {
+    qs('#callRoomStatus').textContent = error.message || 'Impossible d’activer caméra/micro';
   }
 }
 
-async function bootstrap() {
-  safeCall(initTopBar, 'initTopBar');
-  safeCall(initAuthModal, 'initAuthModal');
-  safeCall(init3DEngine, 'init3DEngine');
-  safeCall(connectWebSocket, 'connectWebSocket');
-
-  try {
-    await restoreSession();
-  } catch (err) {
-    console.error('[Bootstrap] Échec de restoreSession :', err);
-  }
-  safeCall(refreshTopBar, 'refreshTopBar');
-
-  try {
-    await Promise.all([loadCourses(), loadFoodProducts(), loadDeliveryRequests(), loadSections()]);
-  } catch (err) {
-    console.error('[Bootstrap] Échec du chargement initial des données :', err);
-  }
-
-  safeCall(renderActiveView, 'renderActiveView');
-  safeCall(renderDynamicSectionsEverywhere, 'renderDynamicSectionsEverywhere');
+function startCallRoomTimer() {
+  if (callInterval) clearInterval(callInterval);
+  callInterval = setInterval(function(){
+    if (!callRoomOpen) return;
+    activeCallSeconds = Math.max(0, activeCallSeconds - 1);
+    qs('#callRoomTimer').textContent = formatCallSeconds(activeCallSeconds);
+    wsCallSend({type:'call:seconds', ticketCode:activeTicketCode, remainingSeconds:activeCallSeconds});
+    try { localStorage.setItem('balart_remaining_minutes', String(Math.ceil(activeCallSeconds / 60))); } catch (e) {}
+    if (activeCallSeconds <= 0) endCallRoom('timeout');
+  }, 1000);
 }
 
-document.addEventListener('DOMContentLoaded', bootstrap);
+function appendCallChatMessage(handle, text, mine) {
+  var messages = qs('#callChatMessages');
+  if (!messages) return;
+  var el = document.createElement('div');
+  el.className = 'call-chat-message' + (mine ? ' mine' : '');
+  el.textContent = handle + ' : ' + text;
+  messages.appendChild(el);
+  messages.scrollTop = messages.scrollHeight;
+}
+
+function endCallRoom(reason) {
+  if (callInterval) clearInterval(callInterval);
+  if (peerConnection) { peerConnection.close(); peerConnection = null; }
+  if (localMediaStream) { localMediaStream.getTracks().forEach(function(track){ track.stop(); }); localMediaStream = null; }
+  wsCallSend({type:'call:hangup', ticketCode:activeTicketCode, remainingSeconds:activeCallSeconds});
+  qs('#callRoom').hidden = true;
+  callRoomOpen = false;
+  var remainingMinutes = Math.ceil(activeCallSeconds / 60);
+  toast((reason === 'timeout' ? 'Temps écoulé.' : 'Appel terminé.') + ' ' + remainingMinutes + ' minute(s) conservée(s).', 'success');
+}

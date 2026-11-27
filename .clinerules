@@ -1,0 +1,34 @@
+# PROTOCOLE DE GOUVERNANCE CHIRURGICALE — BAL'ART PRODUCTION V2
+
+1. LECTURE OBLIGATOIRE :
+   - Avant toute action, lis obligatoirement `MEMOIRE.md` et l'intégralité du fichier cible.
+   - Respecte l'architecture multi-services existante de BAL'ART Production V2.
+
+2. PRÉSERVATION DU SOCLE INVARIANT (ZÉRO CASSE) :
+   - Interdiction absolue de casser ou supprimer les 7 tables SQLite existantes (`users`, `courses`, `course_enrollments`, `language_calls`, `food_products`, `delivery_requests`, `system_sections`), le moteur 3D (`public/balart_3d_engine.js`), le serveur WebSocket (`ws://localhost:5000/ws`) ou la suite de tests (`test/master_test.js`).
+   - Toute nouvelle fonctionnalité (paiements MonCash/NatCash, appels WebRTC, chronomètre anti-coupure, métriques) doit s'intégrer proprement à l'existant sans régression.
+   - Zéro code mort, zéro `// TODO`, zéro bouton non connecté.
+
+3. BOUCLE DE VÉRIFICATION PHYSIQUE (« TOUCHER LA LAME ») :
+   - Après chaque modification, vérifie que `server.js` démarre sans erreur et exécute `npm test` (`node test/master_test.js`) pour prouver qu'aucune fonction existante n'a été cassée.
+
+4. SYNCHRONISATION :
+   - Mets à jour le Journal de Synchronisation dans `MEMOIRE.md` après chaque tâche accomplie.
+
+5. PILOTAGE DU COMMAND CENTER (http://192.168.1.60:8765) :
+   Mode d'emploi exact pour nos deux IA (Cline pour JHAM, et le Chat VS Code pour Mulet) afin de modifier le Command Center externe (`shared_center.py`) en temps réel — ne créer aucune table ni route de métriques dans `db.js` ou `server.js` :
+   1. Lire les tâches et métriques actuelles : `GET http://192.168.1.60:8765/api/state` (retourne `users`, `tasks` et les `metrics` avec leurs `id`).
+   2. Obtenir son jeton (token) : `POST http://192.168.1.60:8765/api/join`.
+      - Pour toute session IA pilotée par JHAM/Cline, utiliser toujours le pseudo `JHAM_IA`.
+      - Si le pseudo `JHAM_IA` est déjà pris, ajouter un suffixe aléatoire ou séquentiel, par exemple `JHAM_IA_1`, `JHAM_IA_2`, etc., jusqu'à obtenir un token valide.
+      - Ne jamais revenir à `JHAM` pour contourner l'erreur « Pseudo déjà pris » : les pseudos humains `JHAM` et `MULET` restent réservés à leurs sessions.
+      - Exemple de corps : `{"pseudo": "JHAM_IA"}` ou `{"pseudo": "JHAM_IA_1"}`.
+   3. Modifier le Command Center : `POST http://192.168.1.60:8765/api/act` avec le JSON :
+      - Avancer une métrique : `{"token": "...", "op": "metric", "id": ID_METRIQUE, "cur": NOUVELLE_VALEUR}`
+      - Créer une tâche globale : `{"token": "...", "op": "add_task", "scope": "global", "title": "Titre", "metrics": [{"label": "Avancement", "target": 100, "unit": "%"}]}`
+      - Ajouter une métrique : `{"token": "...", "op": "add_metric", "task": ID_TACHE, "metric": {"label": "Label", "target": 100, "unit": "%"}}`
+      - Cocher une tâche terminée : `{"token": "...", "op": "toggle", "id": ID_TACHE, "done": true}`
+      - Envoyer un message chat : `{"token": "...", "op": "msg", "text": "Message"}`
+
+   RÈGLE OBLIGATOIRE : À la fin de chaque tâche importante ou sur demande de l'utilisateur, interroge `GET http://192.168.1.60:8765/api/state` et exécute `POST http://192.168.1.60:8765/api/act` (via Node.js ou PowerShell) avec un pseudo `JHAM_IA` disponible pour mettre à jour l'avancement. Si `GET http://192.168.1.60:8765/api/state` échoue (serveur éteint), lance automatiquement `python "C:\Users\JHAM GOAT\AAA_EmpireEngine\PROJETS\HYPER-FOCA-STRA\shared_center.py"` en arrière-plan (détaché, sans bloquer le terminal) avant de mettre à jour les métriques. Mets à jour le Journal dans `MEMOIRE.md` à la fin.
+

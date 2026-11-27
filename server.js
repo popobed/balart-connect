@@ -16,6 +16,7 @@ const jwt = require('jsonwebtoken');
 const { WebSocketServer } = require('ws');
 
 const { initSchema, seedDefaultAccounts, run, get, all } = require('./db');
+const callTickets = require('./db');
 
 const PORT = process.env.PORT ? Number(process.env.PORT) : 5000;
 const JWT_SECRET = process.env.JWT_SECRET || 'balart-production-v2-dev-secret';
@@ -89,7 +90,14 @@ wss.on('connection', (ws) => {
     handleWsMessage(ws, data);
   });
 
-  ws.on('close', () => clients.delete(ws));
+  ws.on('close', () => {
+    if (ws.activeTicketCode) {
+      const remaining = Math.max(0, Math.floor(Number(ws.remainingSeconds) || 0));
+      callTickets.saveRemainingSeconds(ws.activeTicketCode, remaining).catch(() => {});
+      broadcast({ type: 'call:peer_disconnected', ticketCode: ws.activeTicketCode, remainingSeconds: remaining, ts: Date.now() });
+    }
+    clients.delete(ws);
+  });
   ws.on('error', () => clients.delete(ws));
 });
 
@@ -125,6 +133,7 @@ function handleWsMessage(ws, data) {
         courseId: data.courseId || null,
         handle: data.handle || 'anonyme',
         text: String(data.text || '').slice(0, 500),
+        ticketCode: data.ticketCode || null,
         ts: Date.now(),
       };
       broadcast(payload);
@@ -149,6 +158,27 @@ function handleWsMessage(ws, data) {
     }
     case 'ping': {
       ws.send(JSON.stringify({ type: 'pong', ts: Date.now() }));
+      break;
+    }
+    case 'webrtc:offer':
+    case 'webrtc:answer':
+    case 'webrtc:ice':
+    case 'call:accept':
+    case 'call:hangup': {
+      if (data.ticketCode) {
+        ws.activeTicketCode = String(data.ticketCode);
+        if (Number.isFinite(Number(data.remainingSeconds))) ws.remainingSeconds = Math.max(0, Math.floor(Number(data.remainingSeconds)));
+      }
+      broadcast({ ...data, ts: Date.now() }, (peer) => peer !== ws);
+      break;
+    }
+    case 'call:seconds': {
+      if (data.ticketCode) {
+        ws.activeTicketCode = String(data.ticketCode);
+        ws.remainingSeconds = Math.max(0, Math.floor(Number(data.remainingSeconds) || 0));
+        callTickets.saveRemainingSeconds(ws.activeTicketCode, ws.remainingSeconds).catch(() => {});
+      }
+      broadcast({ type: 'call:seconds', ticketCode: data.ticketCode, remainingSeconds: ws.remainingSeconds, ts: Date.now() }, (peer) => peer !== ws);
       break;
     }
     default:
@@ -507,3 +537,117 @@ if (require.main === module) {
 }
 
 module.exports = { app, server, wss, start, stop, broadcast, PORT };
+
+/**
+ * Routes de paiement Sandbox MonCash/NatCash
+ */
+
+app.post('/api/payment/init', async (req, res) => {
+  try {
+    const { phone, operator, minutes, amount_htg } = req.body || {};
+    const normalizedPhone = String(phone || '').replace(/\s+/g, '');
+    const paymentOperator = String(operator || '').toLowerCase();
+    const paidMinutes = Math.floor(Number(minutes));
+    const amount = Number(amount_htg);
+    if (!normalizedPhone || !['moncash', 'natcash'].includes(paymentOperator)) {
+      return res.status(400).json({ error: 'phone et operator (moncash/natcash) requis' });
+    }
+    if (!Number.isFinite(paidMinutes) || paidMinutes <= 0 || !Number.isFinite(amount) || amount <= 0) {
+      return res.status(400).json({ error: 'minutes et amount_htg valides requis' });
+    }
+
+    const crypto = require('crypto');
+    const ticketCode = 'BA-' + crypto.randomBytes(12).toString('hex').toUpperCase();
+    const ticket = await callTickets.createCallTicket({
+      ticketCode,
+      clientPhone: normalizedPhone,
+      operator: paymentOperator,
+      amountHtg: amount,
+      totalSeconds: paidMinutes * 60,
+    });
+
+    const sandbox = String(process.env.PAYMENT_MODE || 'sandbox').toLowerCase() !== 'live';
+    const confirmationUrl = sandbox
+      ? `http://localhost:${PORT}/api/payment/confirm`
+      : paymentOperator === 'moncash'
+        ? (process.env.MONCASH_PAYMENT_URL || 'https://sandbox.moncashbutton.digicelgroup.com/MonCash-middleware/Payment')
+        : (process.env.NATCASH_PAYMENT_URL || 'https://sandbox.natcash.com/payment');
+
+    res.status(201).json({
+      ticket_code: ticket.ticket_code,
+      status: 'pending',
+      mode: sandbox ? 'sandbox' : 'live',
+      operator: paymentOperator,
+      amount_htg: amount,
+      minutes: paidMinutes,
+      payment_url: confirmationUrl,
+      sandbox_confirmation: sandbox ? { ticket_code: ticket.ticket_code } : null,
+    });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.post('/api/payment/confirm', async (req, res) => {
+  try {
+    const ticketCode = String((req.body || {}).ticket_code || '').trim();
+    if (!ticketCode) return res.status(400).json({ error: 'ticket_code requis' });
+
+    const ticket = await callTickets.get('SELECT * FROM call_tickets WHERE ticket_code = ?', [ticketCode]);
+    if (!ticket) return res.status(404).json({ error: 'Ticket introuvable' });
+    if (ticket.status === 'cancelled') return res.status(409).json({ error: 'Ticket annulé' });
+
+    let callId = null;
+    if (ticket.status !== 'paid' && ticket.status !== 'active' && ticket.status !== 'completed') {
+      await callTickets.run(
+        `UPDATE call_tickets
+         SET status = 'paid', remaining_seconds = total_seconds, updated_at = datetime('now')
+         WHERE ticket_code = ?`,
+        [ticketCode]
+      );
+
+      const callResult = await callTickets.run(
+        `INSERT INTO language_calls (user_handle, target_language, level, status)
+         VALUES (?, 'fr', ?, 'pending')`,
+        ['guest_' + String(ticket.client_phone).slice(-8), `${ticket.operator} · ${Math.floor(ticket.total_seconds / 60)} min`]
+      );
+      callId = callResult.id;
+
+      broadcast({
+        type: 'language:call_incoming',
+        callId,
+        ticketCode,
+        userHandle: 'guest_' + String(ticket.client_phone).slice(-8),
+        targetLanguage: 'fr',
+        level: `${ticket.operator} · ${Math.floor(ticket.total_seconds / 60)} min`,
+        ts: Date.now(),
+      });
+    }
+
+    const confirmed = await callTickets.get('SELECT * FROM call_tickets WHERE ticket_code = ?', [ticketCode]);
+    res.json({ confirmed: true, ticket: confirmed, call_id: callId });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.get('/api/tickets/balance/:phone', async (req, res) => {
+  try {
+    const phone = String(req.params.phone || '').replace(/\s+/g, '');
+    if (!phone) return res.status(400).json({ error: 'Numéro requis' });
+    const ticket = await callTickets.getPhoneBalance(phone);
+    if (!ticket) {
+      return res.json({ phone, remaining_seconds: 0, remaining_minutes: 0, ticket_code: null });
+    }
+    res.json({
+      phone,
+      ticket_code: ticket.ticket_code,
+      status: ticket.status,
+      remaining_seconds: ticket.remaining_seconds,
+      remaining_minutes: Math.ceil(ticket.remaining_seconds / 60),
+      operator: ticket.operator,
+    });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});

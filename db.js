@@ -104,6 +104,19 @@ CREATE TABLE IF NOT EXISTS system_sections (
   created_by TEXT,
   created_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
+
+CREATE TABLE IF NOT EXISTS call_tickets (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  ticket_code TEXT UNIQUE NOT NULL,
+  client_phone TEXT NOT NULL,
+  operator TEXT NOT NULL,
+  amount_htg REAL NOT NULL,
+  total_seconds INTEGER NOT NULL DEFAULT 0,
+  remaining_seconds INTEGER NOT NULL DEFAULT 0,
+  status TEXT NOT NULL DEFAULT 'pending',
+  created_at TEXT NOT NULL DEFAULT (datetime('now')),
+  updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
 `;
 
 function initSchema() {
@@ -170,4 +183,51 @@ async function seedDefaultAccounts() {
   }
 }
 
-module.exports = { db, initSchema, run, get, all, DB_PATH, seedDefaultAccounts, DEFAULT_ACCOUNTS };
+async function createCallTicket({ ticketCode, clientPhone, operator, amountHtg, totalSeconds = 0 }) {
+  const result = await run(
+    `INSERT INTO call_tickets
+      (ticket_code, client_phone, operator, amount_htg, total_seconds, remaining_seconds, status)
+     VALUES (?, ?, ?, ?, ?, 0, 'pending')`,
+    [ticketCode, clientPhone, operator, amountHtg, totalSeconds]
+  );
+  return get('SELECT * FROM call_tickets WHERE id = ?', [result.id]);
+}
+
+async function getPhoneBalance(clientPhone) {
+  return get(
+    `SELECT * FROM call_tickets
+     WHERE client_phone = ? AND remaining_seconds > 0
+     ORDER BY updated_at DESC, id DESC LIMIT 1`,
+    [clientPhone]
+  );
+}
+
+async function decrementCallSeconds(ticketCode, secondsConsumed) {
+  const consumed = Math.max(0, Math.min(86400, Math.floor(Number(secondsConsumed) || 0)));
+  const ticket = await get('SELECT * FROM call_tickets WHERE ticket_code = ?', [ticketCode]);
+  if (!ticket) return null;
+  const remaining = Math.max(0, Number(ticket.remaining_seconds) - consumed);
+  await run(
+    `UPDATE call_tickets
+     SET remaining_seconds = ?, status = ?, updated_at = datetime('now')
+     WHERE ticket_code = ?`,
+    [remaining, remaining === 0 ? 'completed' : 'active', ticketCode]
+  );
+  return get('SELECT * FROM call_tickets WHERE ticket_code = ?', [ticketCode]);
+}
+
+async function saveRemainingSeconds(ticketCode, remainingSeconds) {
+  const remaining = Math.max(0, Math.floor(Number(remainingSeconds) || 0));
+  await run(
+    `UPDATE call_tickets
+     SET remaining_seconds = ?, status = ?, updated_at = datetime('now')
+     WHERE ticket_code = ?`,
+    [remaining, remaining === 0 ? 'completed' : 'active', ticketCode]
+  );
+  return get('SELECT * FROM call_tickets WHERE ticket_code = ?', [ticketCode]);
+}
+
+module.exports = {
+  db, initSchema, run, get, all, DB_PATH, seedDefaultAccounts, DEFAULT_ACCOUNTS,
+  createCallTicket, getPhoneBalance, decrementCallSeconds, saveRemainingSeconds,
+};

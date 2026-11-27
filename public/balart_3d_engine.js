@@ -4,15 +4,23 @@
    BAL'ART 3D ENGINE — Framework graphique 3D réutilisable
    ----------------------------------------------------------------------------
    Module JS universel (aucune dépendance externe) exposant `Balart3DEngine`
-   sur `window`. Fournit trois composants indépendants et combinables :
+   sur `window`. Fournit quatre composants indépendants et combinables :
 
      1. initAvatarScrollSync  — canvas de fond avec mascotte 3D synchronisée
                                  au défilement (lerp sur rotX/rotY/Z).
      2. initAutoCards         — boucle requestAnimationFrame appliquant une
                                  oscillation sinusoïdale continue (rotateX/Y)
                                  à tout élément `.card-3d` ou `[data-3d="auto"]`.
-     3. initContactSphere     — dock `#contact-3d-sphere` (sphère rotative +
-                                 panneau de contact), autonome et stylé.
+     3. init360Showcases      — remplace les icônes/emojis fixes (cours, plats,
+                                 vêtements, matériaux...) par un canvas 3D
+                                 volumétrique (gemme facettée) en rotation 360°
+                                 continue à 60 FPS, ombre portée incluse, sur
+                                 tout élément `[data-3d="showcase"]` ou
+                                 `.showcase-360`.
+     4. initContactSphere     — dock `#contact-3d-sphere` : vraie sphère
+                                 volumétrique rendue en canvas (projection 3D,
+                                 spécularité façon verre, ombre portée, logo
+                                 billboardé au centre) + panneau de contact.
 
    Conçu pour être déposé tel quel dans n'importe quel projet : injecte son
    propre CSS, ne modifie pas l'état applicatif hôte (délègue via callbacks),
@@ -31,6 +39,32 @@
 
   function lerp(a, b, t) { return a + (b - a) * t; }
   function clamp(v, min, max) { return Math.max(min, Math.min(max, v)); }
+  function dot(a, b) { return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]; }
+  function normalize(v) {
+    const len = Math.hypot(v[0], v[1], v[2]) || 1;
+    return [v[0] / len, v[1] / len, v[2] / len];
+  }
+  function hexToRgb(hex) {
+    const c = String(hex).replace('#', '');
+    const full = c.length === 3 ? c.split('').map((ch) => ch + ch).join('') : c;
+    return {
+      r: parseInt(full.substr(0, 2), 16) || 0,
+      g: parseInt(full.substr(2, 2), 16) || 0,
+      b: parseInt(full.substr(4, 2), 16) || 0,
+    };
+  }
+  function rgbToHex(r, g, b) {
+    return '#' + [r, g, b].map((v) => clamp(Math.round(v), 0, 255).toString(16).padStart(2, '0')).join('');
+  }
+  function mixColor(hexA, hexB, t) {
+    const a = hexToRgb(hexA), b = hexToRgb(hexB);
+    return rgbToHex(lerp(a.r, b.r, t), lerp(a.g, b.g, t), lerp(a.b, b.b, t));
+  }
+  /** Assombrit/éclaircit une couleur hex selon un facteur de shading (0..~1.2). */
+  function shadeColor(hex, factor) {
+    const c = hexToRgb(hex);
+    return `rgb(${clamp(Math.round(c.r * factor), 0, 255)}, ${clamp(Math.round(c.g * factor), 0, 255)}, ${clamp(Math.round(c.b * factor), 0, 255)})`;
+  }
 
   /** Rendu de secours élégant (dégradé CSS statique) si le canvas 3D plante
    *  à l'initialisation ou en cours d'animation (contexte perdu, exception...). */
