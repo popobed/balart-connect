@@ -140,5 +140,23 @@ Mode d'emploi exact pour nos deux IA (Cline pour JHAM, et le Chat VS Code pour M
 
 **RÈGLE OBLIGATOIRE** : À la fin de chaque tâche importante ou sur demande de l'utilisateur, interroge `GET http://192.168.1.60:8765/api/state` et exécute `POST http://192.168.1.60:8765/api/act` (via Node.js ou PowerShell) pour mettre à jour l'avancement. Mets à jour le Journal dans `MEMOIRE.md` à la fin.
 
+### 6. DÉPÔT GITHUB & COLLABORATION
+
+- **Compte propriétaire** : `robotmindlabs`
+- **Dépôt cible** : [`robotmindlabs/balart-connect`](https://github.com/robotmindlabs/balart-connect)
+- **Création rapide privée** : https://github.com/new?name=balart-connect&visibility=private
+- **Remote local configuré** : `https://github.com/robotmindlabs/balart-connect.git`
+- **Commit à publier** : `11f0a16` sur `main`
+- **État actuel** : GitHub CLI indisponible ; origin HTTPS configuré ; création du dépôt privé GitHub requise avant le premier push.
+
+Bloc à envoyer à Obed (Mulet) après création du dépôt et ajout de ses accès :
+
+```powershell
+git clone https://github.com/robotmindlabs/balart-connect.git
+cd balart-connect
+git switch -c frontend-obed
+git push -u origin frontend-obed
+```
+
 
 
