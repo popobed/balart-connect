@@ -5,39 +5,11 @@ function renderHome() {
   checkSavedMinutes();
 }
 function renderLiveAgents() {
-  var list = qs('#liveAgentsList');
   var count = qs('#agentsOnlineCount');
-  if (!list) return;
-  list.innerHTML = AGENTS.map(function(a, index){
-    return '<div class="live-agent-row">'
-      + '<div class="live-agent-avatar">' + esc(a.name.charAt(0)) + '</div>'
-      + '<div class="live-agent-info"><strong>' + esc(a.name) + '</strong><small>' + esc(a.role) + '</small></div>'
-      + '<div class="live-agent-status">Disponible</div>'
-      + '<div class="live-agent-price"><b>' + a.price + '</b><small>HTG / min</small></div>'
-      + '<button type="button" class="live-agent-call" data-agent-index="' + index + '">Appeler</button>'
-      + '</div>';
-  }).join('');
-  qsa('#liveAgentsList .live-agent-call').forEach(function(button){
-    button.addEventListener('click', function(){ openPaymentModal('standard'); });
-  });
   if (count) count.textContent = AGENTS.length + ' en ligne';
 }
 function renderPlans() {
-  var grid = qs('#plansGrid');
-  if (!grid) return;
-  grid.innerHTML = PLANS.map(function(p){
-    return '<div class="plan-card' + (p.popular ? ' popular' : '') + '" data-plan="' + p.id + '">'
-      + (p.popular ? '<div class="plan-badge">Le plus choisi</div>' : '')
-      + '<h3 class="plan-name">' + esc(p.name) + '</h3>'
-      + '<p class="plan-desc">' + esc(p.desc) + '</p>'
-      + '<div class="plan-price">' + p.price + ' <small>HTG</small></div>'
-      + '<div class="plan-minutes">' + p.minutes + ' minutes d\'appel</div>'
-      + '<button type="button" class="btn-call-primary" data-action="choose-plan" data-plan="' + p.id + '">Choisir ce forfait</button>'
-      + '</div>';
-  }).join('');
-  qsa('#plansGrid .btn-call-primary[data-action="choose-plan"]').forEach(function(b){
-    b.addEventListener('click', function(){ openPaymentModal(b.dataset.plan); });
-  });
+  if (!qs('#plansGrid')) return;
 }
 function checkSavedMinutes() {
   try {
@@ -182,11 +154,16 @@ function initTopBar() {
   qs('#payLaunchBtn').addEventListener('click', launchCall);
   qs('#paymentModalClose').addEventListener('click', closePaymentModal);
   qs('#paymentModalBackdrop').addEventListener('click', closePaymentModal);
-  qs('#btnCallAdvisor').addEventListener('click', function(){ openPaymentModal('standard'); });
-  qs('#btnViewPlans').addEventListener('click', function(){ qs('#plansSection').scrollIntoView({behavior:'smooth'}); });
-  qs('#btnEndCall').addEventListener('click', function(){ endCall('user'); });
-  qs('#btnAgentLogin').addEventListener('click', function(){ openAuthModal(); });
-  qs('#btnAgentBack').addEventListener('click', function(){ switchView('home'); });
+  var oldCallBtn = qs('#btnCallAdvisor');
+  if (oldCallBtn) oldCallBtn.addEventListener('click', function(){ openPaymentModal('standard'); });
+  var oldPlansBtn = qs('#btnViewPlans');
+  if (oldPlansBtn) oldPlansBtn.addEventListener('click', function(){ var plans = qs('#plansSection'); if (plans) plans.scrollIntoView({behavior:'smooth'}); });
+  var endCallBtn = qs('#btnEndCall');
+  if (endCallBtn) endCallBtn.addEventListener('click', function(){ endCall('user'); });
+  var oldAgentLoginBtn = qs('#btnAgentLogin');
+  if (oldAgentLoginBtn) oldAgentLoginBtn.addEventListener('click', function(){ openAuthModal(); });
+  var oldAgentBackBtn = qs('#btnAgentBack');
+  if (oldAgentBackBtn) oldAgentBackBtn.addEventListener('click', function(){ switchView('home'); });
   qs('#resumeBalanceBtn').addEventListener('click', function(){
     var phone = qs('#payPhone').value.trim();
     checkTicketBalance(phone).then(function(balance){
@@ -246,7 +223,11 @@ function refreshTopBar() {
   });
 }
 function switchView(name) {
-  qsa('#app > .view').forEach(function(v){ v.classList.toggle('active', v.id === 'view-' + name); });
+  qsa('#app > .view').forEach(function(v){
+    var active = v.id === 'view-' + name;
+    v.hidden = !active;
+    v.classList.toggle('active', active);
+  });
   state.activeView = name;
   refreshTopBar();
   renderActiveView(name);
@@ -530,6 +511,7 @@ function handleCallWebSocketMessage(data) {
 }
 function bootstrap() {
   initTopBar();
+  initGlobalClickDelegation();
   restoreSession();
   var savedLang = null;
   try { savedLang = localStorage.getItem('balart_language'); } catch (e) {}
@@ -665,4 +647,69 @@ function endCallRoom(reason) {
   callRoomOpen = false;
   var remainingMinutes = Math.ceil(activeCallSeconds / 60);
   toast((reason === 'timeout' ? 'Temps écoulé.' : 'Appel terminé.') + ' ' + remainingMinutes + ' minute(s) conservée(s).', 'success');
+}
+
+function initGlobalClickDelegation() {
+  document.addEventListener('click', function(event) {
+    var button = event.target.closest('button');
+    if (!button) return;
+
+    if (button.id === 'btnCallNow' || button.id === 'btnCallAdvisor' || button.dataset.action === 'call-agent') {
+      openPaymentModal('standard');
+      return;
+    }
+    if (button.id === 'btnSeePlans' || button.id === 'btnViewPlans') {
+      var plans = qs('#plansSection');
+      if (plans) plans.scrollIntoView({behavior:'smooth', block:'start'});
+      return;
+    }
+    if (button.id === 'loginBtn' || button.id === 'btnAgentLogin' || button.dataset.view === 'agent') {
+      switchView('agent');
+      return;
+    }
+    if (button.dataset.action === 'choose-plan' || button.dataset.planAmount || button.dataset.planMinutes || (button.dataset.plan && button.classList.contains('plan-card'))) {
+      var planId = button.dataset.plan || (Number(button.dataset.planAmount) === 250 ? 'decouverte' : Number(button.dataset.planAmount) === 450 ? 'standard' : 'pro');
+      openPaymentModal(planId);
+      return;
+    }
+    if (button.id === 'payMonCash') { selectProvider('moncash'); return; }
+    if (button.id === 'payNatCash') { selectProvider('natcash'); return; }
+    if (button.id === 'resumeBalanceBtn' || button.id === 'checkBalanceBtn') {
+      var phone = qs('#payPhone') ? qs('#payPhone').value.trim() : '';
+      if (!phone) {
+        openPaymentModal(selectedPlanId || 'standard');
+        toast('Saisissez votre numéro puis vérifiez le solde.', 'danger');
+        return;
+      }
+      checkTicketBalance(phone).then(function(balance){
+        if (balance.remaining_seconds > 0) { closePaymentModal(); openCallRoom(balance.ticket_code, balance.remaining_seconds, false); }
+      }).catch(function(error){ toast(error.message, 'danger'); });
+      return;
+    }
+    if (button.classList.contains('agent-answer-btn')) {
+      openCallRoom('AGENT-' + button.dataset.callId, activeCallSeconds || 1200, true);
+      return;
+    }
+    if (button.dataset.paymentTab) {
+      qsa('[data-payment-tab]').forEach(function(tab){
+        var active = tab.dataset.paymentTab === button.dataset.paymentTab;
+        tab.classList.toggle('active', active);
+        tab.setAttribute('aria-selected', active ? 'true' : 'false');
+      });
+      if (button.dataset.paymentTab === 'resume') {
+        qs('#payLaunchBtn').hidden = true;
+        qs('#resumeBalanceBtn').hidden = false;
+      } else {
+        qs('#payLaunchBtn').hidden = false;
+        qs('#resumeBalanceBtn').hidden = false;
+      }
+      return;
+    }
+  });
+}
+
+if (document.readyState === 'loading') {
+  document.addEventListener('DOMContentLoaded', bootstrap);
+} else {
+  bootstrap();
 }

@@ -251,106 +251,79 @@ button.danger { background: var(--danger); color: #fff; border: none; padding: 8
 button.ghost.small { padding: 5px 11px; font-size: .76rem; border-radius: 999px; }
 
 /* ---------- Hero ---------- */
-.home-landing { padding-top: 18px; overflow: hidden; }
-.fintech-hero {
+.home-landing { padding-top: 0; }
+.hero-grid {
   min-height: 460px;
   display: grid;
   grid-template-columns: minmax(0, 1.22fr) minmax(340px, .78fr);
   gap: 34px;
   align-items: center;
   position: relative;
-  border: 1px solid var(--border);
-  border-radius: 22px;
-  padding: 48px 44px;
+  border: 1px solid #E2E8F0;
+  border-radius: 16px;
+  padding: 110px 44px 48px;
   background:
     radial-gradient(circle at 82% 20%, rgba(16, 185, 129, 0.08), transparent 26%),
-    var(--bg-card);
-  box-shadow: var(--shadow-lg);
+    #FFFFFF;
+  box-shadow: 0 20px 50px rgba(15, 23, 42, 0.08);
   overflow: hidden;
 }
-.hero-copy { position: relative; z-index: 2; }
-.hero-eyebrow {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  padding: 6px 12px;
-  border-radius: 999px;
-  background: var(--emerald-soft);
-  border: 1px solid var(--emerald-border);
-  color: var(--emerald-dark);
-  font-size: .72rem;
-  font-weight: 800;
-  text-transform: uppercase;
-  letter-spacing: .08em;
+.console-card {
+  background: #FFFFFF;
+  border: 1px solid #E2E8F0;
+  border-radius: 16px;
+  padding: 16px;
+  box-shadow: 0 16px 38px rgba(15, 23, 42, 0.09);
+  min-height: 290px;
 }
-.fintech-hero h1 {
-  max-width: 760px;
-  margin: 18px 0 16px;
-  font-size: clamp(2.6rem, 5.5vw, 4.8rem);
-  line-height: 1;
-  font-weight: 800;
-  letter-spacing: -.06em;
+.plans-section, .guarantees-section { margin-top: 54px; }
+.section-heading { display: flex; align-items: flex-end; justify-content: space-between; margin-bottom: 18px; }
+.section-heading h2 { margin: 0 0 6px; font-size: 1.65rem; }
+.section-heading p { margin: 0; color: var(--muted); }
+.plans-grid, .guarantees-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 18px;
 }
-.fintech-hero h1 span { color: var(--emerald-dark); }
-.hero-lead { max-width: 650px; margin: 0 0 26px; color: var(--ink-secondary); font-size: clamp(1rem, 1.6vw, 1.16rem); line-height: 1.65; }
-.hero-cta-row { display: flex; gap: 12px; flex-wrap: wrap; }
-.btn-call-primary, .hero-sub-btn { border-radius: 11px; padding: 14px 18px; font-size: .92rem; font-weight: 800; cursor: pointer; }
-.btn-call-primary { border: 1px solid rgba(16, 185, 129, 0.12); color: #fff; background: var(--emerald); box-shadow: 0 14px 30px rgba(16, 185, 129, 0.20); }
-.hero-sub-btn { border: 1px solid var(--border-strong); color: var(--ink); background: var(--bg-card); }
-.hero-availability-strip { display: flex; gap: 18px; margin-top: 22px; flex-wrap: wrap; color: var(--muted); font-size: .78rem; font-weight: 700; }
-.hero-availability-strip span { display: inline-flex; align-items: center; gap: 7px; }
-.status-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--emerald); box-shadow: 0 0 10px rgba(16, 185, 129, 0.7); }
+.plan-card, .guarantee-card {
+  position: relative;
+  background: #FFFFFF;
+  border: 1px solid #E2E8F0;
+  border-radius: 16px;
+  box-shadow: 0 12px 32px rgba(15, 23, 42, 0.08);
+  padding: 24px;
+}
+.plan-card { text-align: left; }
+.plan-card.popular { border: 2px solid var(--emerald); }
+.plan-badge { position: absolute; top: 14px; right: 14px; padding: 5px 8px; border-radius: 999px; background: var(--emerald-soft); color: var(--emerald-dark); font-size: .68rem; font-weight: 800; }
+.plan-name { margin: 0 0 8px; font-size: 1.12rem; }
+.plan-desc { min-height: 44px; color: var(--muted); line-height: 1.5; }
+.plan-price { margin: 18px 0 4px; font-size: 2.05rem; font-weight: 800; color: var(--ink); }
+.plan-price small { font-size: .72rem; color: var(--muted); }
+.plan-minutes { margin-bottom: 18px; color: var(--ink-secondary); font-size: .86rem; font-weight: 700; }
+.plan-card .btn-call-primary { width: 100%; }
+.guarantee-card { min-height: 210px; }
+.guarantee-icon { width: 46px; height: 46px; display: grid; place-items: center; border-radius: 12px; color: var(--emerald-dark); background: var(--emerald-soft); border: 1px solid var(--emerald-border); }
+.guarantee-card h3 { margin: 18px 0 8px; font-size: 1rem; }
+.guarantee-card p { margin: 0; color: var(--muted); line-height: 1.55; }
+.modal-backdrop, .auth-modal-backdrop { background: rgba(15, 23, 42, .42); }
+.payment-tabs { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin: 14px 0; }
+.payment-tab { border: 1px solid #E2E8F0; border-radius: 10px; background: #FFFFFF; color: var(--muted); padding: 10px 8px; cursor: pointer; font-weight: 800; }
+.payment-tab.active { border-color: var(--emerald); color: var(--emerald-dark); background: var(--emerald-soft); }
+.call-room {
+  background: #FFFFFF;
+  color: var(--ink);
+  border: 1px solid #E2E8F0;
+  border-radius: 16px;
+  box-shadow: 0 24px 70px rgba(15, 23, 42, .18);
+}
+.call-room-header small { color: var(--muted); }
+.call-chat-panel { background: #FFFFFF; border: 1px solid #E2E8F0; }
+.call-chat-message { background: var(--bg-subtle); color: var(--ink); }
+.call-chat-message.mine { background: var(--emerald); color: #FFFFFF; }
+.call-chat-form input { background: #FFFFFF; border-color: #CBD5E1; color: var(--ink); }
+.call-room-controls .hero-sub-btn { background: #FFFFFF; color: var(--ink); }
 
-.live-agents-widget { position: relative; z-index: 2; border: 1px solid var(--border); background: var(--bg-card); border-radius: 18px; padding: 16px; box-shadow: var(--shadow); min-height: 290px; }
-.live-widget-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 12px; }
-.live-widget-head strong { font-size: .82rem; }
-.live-widget-head span { color: var(--emerald-dark); font-size: .72rem; font-weight: 800; }
-.live-agent-row { display: grid; grid-template-columns: 42px minmax(0, 1fr) auto auto auto; gap: 10px; align-items: center; padding: 11px 4px; border-top: 1px solid var(--border); }
-.live-agent-avatar { width: 42px; height: 42px; border-radius: 12px; display: grid; place-items: center; background: var(--emerald-soft); border: 1px solid var(--emerald-border); color: var(--emerald-dark); font-weight: 800; }
-.live-agent-info strong { display: block; font-size: .82rem; }
-.live-agent-info small { color: var(--muted); font-size: .68rem; }
-.live-agent-price { text-align: right; }
-.live-agent-price b { display: block; color: var(--emerald-dark); font-family: 'JetBrains Mono', monospace; font-size: .76rem; }
-.live-agent-price small { color: var(--muted); font-size: .62rem; }
-.live-agent-status { display: inline-flex; align-items: center; gap: 6px; color: var(--emerald-dark); font-size: .66rem; font-weight: 800; white-space: nowrap; }
-.live-agent-status::before { content: ''; width: 7px; height: 7px; border-radius: 50%; background: var(--emerald); box-shadow: 0 0 8px rgba(16,185,129,.55); }
-.live-agent-call { border: 1px solid var(--emerald-border); background: var(--emerald-soft); color: var(--emerald-dark); border-radius: 8px; padding: 7px 9px; font-size: .68rem; font-weight: 800; cursor: pointer; }
-.live-agent-call:hover { background: var(--emerald); color: #fff; }
-.agent-calls-list { display: grid; gap: 10px; margin-top: 14px; }
-.agent-call-row { display: flex; justify-content: space-between; align-items: center; gap: 12px; border: 1px solid var(--border); border-radius: 10px; padding: 12px; }
-.payment-plan-selector { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-bottom: 12px; }
-.payment-plan-selector .plan-card.selected { border-color: var(--emerald); background: var(--emerald-soft); }
-.payment-providers { display: grid; grid-template-columns: repeat(2, 1fr); gap: 10px; }
-.btn-moncash, .btn-natcash { display: flex; align-items: center; gap: 8px; border: 1px solid var(--border); background: var(--bg-card); border-radius: 10px; padding: 10px; cursor: pointer; text-align: left; }
-.btn-moncash.selected { border-color: var(--moncash); background: var(--moncash-soft); }
-.btn-natcash.selected { border-color: var(--natcash); background: var(--natcash-soft); }
-.provider-dot { width: 10px; height: 10px; border-radius: 50%; background: currentColor; }
-.provider-text { display: flex; flex-direction: column; }
-.payment-modal-subtitle, .payment-security-note { color: var(--muted); }
-.payment-method-label, .payment-phone-label { margin: 12px 0 8px; }
-.call-console { margin-top: 24px; }
-.call-timer { font-family: 'JetBrains Mono', monospace; font-size: 2.8rem; font-weight: 800; color: var(--emerald-dark); }
-
-.resume-balance-success { background: var(--emerald-soft); color: var(--emerald-dark); border: 1px solid var(--emerald-border); border-radius: 8px; padding: 9px 12px; text-align: left; }
-.call-room { position: fixed; inset: 76px 18px 18px; z-index: 9000; display: grid; grid-template-rows: auto minmax(0,1fr) auto; gap: 12px; padding: 16px; background: rgba(15,23,42,.96); color: #fff; border: 1px solid rgba(255,255,255,.12); border-radius: 18px; box-shadow: var(--shadow-lg); }
-.call-room-header { display:flex; align-items:center; justify-content:space-between; gap:12px; }
-.call-room-header small { display:block; margin-top:4px; color:#94a3b8; }
-.call-room-timer { font-family:'JetBrains Mono',monospace; font-size:1.35rem; font-weight:800; color:#6ee7b7; }
-.call-room-grid { min-height:0; display:grid; grid-template-columns:minmax(0,1.7fr) minmax(260px,.55fr); gap:12px; }
-.call-video-stage { position:relative; min-height:330px; overflow:hidden; border-radius:14px; background:#020617; }
-#remoteVideo { width:100%; height:100%; object-fit:cover; }
-#localVideo { position:absolute; right:12px; bottom:12px; width:180px; aspect-ratio:16/10; object-fit:cover; border-radius:10px; border:2px solid rgba(255,255,255,.75); background:#1e293b; transform:scaleX(-1); }
-.call-room-status { position:absolute; left:12px; bottom:12px; padding:7px 10px; border-radius:999px; background:rgba(15,23,42,.75); color:#e2e8f0; font-size:.72rem; }
-.call-chat-panel { min-height:0; display:grid; grid-template-rows:auto minmax(0,1fr) auto; gap:8px; padding:12px; border:1px solid rgba(255,255,255,.12); border-radius:12px; background:#111827; }
-.call-chat-messages { overflow-y:auto; display:flex; flex-direction:column; gap:7px; min-height:180px; }
-.call-chat-message { align-self:flex-start; max-width:90%; padding:7px 9px; border-radius:9px; background:#1e293b; font-size:.78rem; }
-.call-chat-message.mine { align-self:flex-end; background:#047857; }
-.call-chat-form { display:grid; grid-template-columns:minmax(0,1fr) auto; gap:7px; }
-.call-chat-form input { background:#0f172a; border-color:#334155; color:#fff; }
-.call-room-controls { display:flex; justify-content:center; gap:10px; flex-wrap:wrap; }
-.call-room-controls button { color:inherit; }
-.call-room.audio-only #remoteVideo, .call-room.audio-only #localVideo { display:none; }
-.call-room.audio-only .call-video-stage { background:radial-gradient(circle,#10b981 0,#0f172a 180px); }
 @media (max-width:900px){ .call-room{ inset:70px 8px 8px; } .call-room-grid{ grid-template-columns:1fr; } .call-chat-panel{ max-height:220px; } #localVideo{ width:130px; } }
 
 @media (max-width: 900px) {

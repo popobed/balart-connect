@@ -62,6 +62,10 @@
         <button type="button" class="btn-moncash" id="payMonCash"><span class="provider-dot"></span><span class="provider-text"><strong>MonCash</strong><small>Débit instantané</small></span></button>
         <button type="button" class="btn-natcash" id="payNatCash"><span class="provider-dot"></span><span class="provider-text"><strong>NatCash</strong><small>Débit instantané</small></span></button>
       </div>
+      <div class="payment-tabs" role="tablist" aria-label="Options de paiement">
+        <button type="button" class="payment-tab active" id="paymentTabNew" data-payment-tab="new" role="tab" aria-selected="true">Nouveau forfait</button>
+        <button type="button" class="payment-tab" id="paymentTabResume" data-payment-tab="resume" role="tab" aria-selected="false">J'ai déjà un solde / Reprendre</button>
+      </div>
       <div id="payError" class="auth-error" hidden></div>
       <button type="button" class="primary" id="payLaunchBtn" style="width:100%;margin-top:14px;">Lancer l'appel</button>
       <button type="button" class="hero-sub-btn" id="resumeBalanceBtn" style="width:100%;margin-top:10px;">J'ai déjà un solde / Reprendre un appel</button>
@@ -106,28 +110,51 @@
 
   <main id="app" class="app-shell">
     <section id="view-home" class="view active home-landing">
-      <div class="fintech-hero">
+      <div class="hero-grid" style="padding-top:110px">
         <div class="hero-copy">
           <div class="hero-eyebrow"><span class="status-dot"></span> 3 conseillers disponibles · 24/7</div>
           <h1>Votre <span>conseiller</span>, en direct.<br />Payez à la minute, appelez maintenant.</h1>
           <p class="hero-lead">BAL'ART TeleConsult — la console d'appel fintech d'Haïti. Zéro inscription, paiement MonCash &amp; NatCash, protection anti-coupure avec sauvegarde des minutes restantes.</p>
           <div class="hero-cta-row">
-            <button type="button" class="btn-call-primary" id="btnCallAdvisor" data-i18n="Appeler un conseiller">Appeler un conseiller</button>
-            <button type="button" class="hero-sub-btn" id="btnViewPlans" data-i18n="Voir les forfaits">Voir les forfaits</button>
+            <button type="button" class="btn-call-primary" id="btnCallNow" data-i18n="Appeler un conseiller">Appeler un conseiller</button>
+            <button type="button" class="hero-sub-btn" id="btnSeePlans" data-i18n="Voir les forfaits">Voir les forfaits</button>
           </div>
           <div class="hero-availability-strip">
             <span><span class="status-dot"></span> Agents en ligne</span>
-            <span>⚡ Activation instantanée</span>
+            <span>⚡ Activation instantané</span>
             <span>🛡️ Minutes sauvegardées</span>
           </div>
         </div>
-        <div class="live-agents-widget">
+
+        <aside class="console-card" aria-label="Carte Console Temps Réel">
           <div class="live-widget-head">
             <strong>Console d'appel — agents disponibles</strong>
             <span id="agentsOnlineCount">3 en ligne</span>
           </div>
-          <div id="liveAgentsList"></div>
-        </div>
+          <div id="liveAgentsList">
+            <div class="live-agent-row">
+              <div class="live-agent-avatar">A</div>
+              <div class="live-agent-info"><strong>Alicia M.</strong><small>Support &amp; Conseil</small></div>
+              <span class="live-agent-status">Disponible</span>
+              <div class="live-agent-price"><b>25 HTG</b><small>par min</small></div>
+              <button type="button" class="live-agent-call" data-agent-index="0" data-action="call-agent">Appeler</button>
+            </div>
+            <div class="live-agent-row">
+              <div class="live-agent-avatar">J</div>
+              <div class="live-agent-info"><strong>Jean-David</strong><small>Assistance Technique</small></div>
+              <span class="live-agent-status">Disponible</span>
+              <div class="live-agent-price"><b>25 HTG</b><small>par min</small></div>
+              <button type="button" class="live-agent-call" data-agent-index="1" data-action="call-agent">Appeler</button>
+            </div>
+            <div class="live-agent-row">
+              <div class="live-agent-avatar">C</div>
+              <div class="live-agent-info"><strong>Clara B.</strong><small>Service Client</small></div>
+              <span class="live-agent-status">Disponible</span>
+              <div class="live-agent-price"><b>25 HTG</b><small>par min</small></div>
+              <button type="button" class="live-agent-call" data-agent-index="2" data-action="call-agent">Appeler</button>
+            </div>
+          </div>
+        </aside>
       </div>
 
       <section class="plans-section" id="plansSection">
@@ -137,110 +164,149 @@
             <p data-i18n="Choisissez votre volume de minutes. Paiement en HTG, sans engagement.">Choisissez votre volume de minutes. Paiement en HTG, sans engagement.</p>
           </div>
         </div>
-        <div class="plans-grid" id="plansGrid"></div>
+        <div class="plans-grid" id="plansGrid">
+          <article class="plan-card" data-plan="decouverte">
+            <h3 class="plan-name">Découverte</h3>
+            <p class="plan-desc">Pour une question rapide, un conseil express.</p>
+            <div class="plan-price">250 <small>HTG</small></div>
+            <div class="plan-minutes">10 minutes d'appel</div>
+            <button type="button" class="btn-call-primary" data-action="choose-plan" data-plan="decouverte" data-plan-minutes="10" data-plan-amount="250">Choisir ce forfait</button>
+          </article>
+          <article class="plan-card popular" data-plan="standard">
+            <div class="plan-badge">Le plus choisi</div>
+            <h3 class="plan-name">Standard</h3>
+            <p class="plan-desc">Le bon équilibre pour un échange approfondi.</p>
+            <div class="plan-price">450 <small>HTG</small></div>
+            <div class="plan-minutes">20 minutes d'appel</div>
+            <button type="button" class="btn-call-primary" data-action="choose-plan" data-plan="standard" data-plan-minutes="20" data-plan-amount="450">Choisir ce forfait</button>
+          </article>
+          <article class="plan-card" data-plan="pro">
+            <h3 class="plan-name">Pro</h3>
+            <p class="plan-desc">Session longue pour les dossiers complexes.</p>
+            <div class="plan-price">650 <small>HTG</small></div>
+            <div class="plan-minutes">30 minutes d'appel</div>
+            <button type="button" class="btn-call-primary" data-action="choose-plan" data-plan="pro" data-plan-minutes="30" data-plan-amount="650">Choisir ce forfait</button>
+          </article>
+        </div>
       </section>
 
       <section class="guarantees-section">
         <div class="section-heading">
-          <div>
-            <h2>Garanties Fintech</h2>
-            <p>Votre argent et vos minutes sont protégés à chaque appel.</p>
-          </div>
+          <div><h2>Garanties Fintech</h2><p>Votre argent et vos minutes sont protégés à chaque appel.</p></div>
         </div>
         <div class="guarantees-grid">
-          <div class="guarantee-card">
-            <div class="guarantee-icon" aria-hidden="true">
-              <svg width="22" height="22" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg"><circle cx="12" cy="12" r="9" stroke="currentColor" stroke-width="1.8"/><path d="M8.8 12.2l2.1 2.1 4.6-5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
-            </div>
-            <h3>Zéro inscription requise</h3>
-            <p>Appelez immédiatement sans créer de compte. Votre numéro de téléphone suffit pour démarrer une consultation.</p>
-          </div>
-          <div class="guarantee-card">
-            <div class="guarantee-icon" aria-hidden="true">
-              <svg width="22" height="22" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg"><path d="M13.3 2.8l-7 10.1h5.3l-.9 8.3 7-10.6h-5.2l.8-7.8z" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
-            </div>
-            <h3>Paiement instantané MonCash &amp; NatCash</h3>
-            <p>Débit en temps réel sur votre solde mobile. La session d'appel est activée sans délai dès confirmation du paiement.</p>
-          </div>
-          <div class="guarantee-card">
-            <div class="guarantee-icon" aria-hidden="true">
-              <svg width="22" height="22" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg"><path d="M12 2.8l7.2 3v5.4c0 4.7-2.9 8.1-7.2 10-4.3-1.9-7.2-5.3-7.2-10V5.8l7.2-3z" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/><path d="M9.2 12l1.8 1.8 3.8-4" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
-            </div>
-            <h3>Protection anti-coupure</h3>
-            <p>En cas de coupure réseau, vos minutes non consommées sont sauvegardées automatiquement et restent disponibles.</p>
-          </div>
+          <article class="guarantee-card">
+            <div class="guarantee-icon"><svg width="24" height="24" viewBox="0 0 24 24" fill="none"><circle cx="12" cy="12" r="9" stroke="currentColor" stroke-width="1.8"/><path d="M8.8 12.2l2.1 2.1 4.6-5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></div>
+            <h3>Zéro inscription requise</h3><p>Appelez immédiatement sans créer de compte. Votre numéro suffit pour démarrer.</p>
+          </article>
+          <article class="guarantee-card">
+            <div class="guarantee-icon"><svg width="24" height="24" viewBox="0 0 24 24" fill="none"><path d="M13.3 2.8l-7 10.1h5.3l-.9 8.3 7-10.6h-5.2l.8-7.8z" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></div>
+            <h3>Paiement instantané MonCash &amp; NatCash</h3><p>Débit en temps réel et activation immédiate après confirmation du paiement.</p>
+          </article>
+          <article class="guarantee-card">
+            <div class="guarantee-icon"><svg width="24" height="24" viewBox="0 0 24 24" fill="none"><path d="M12 2.8l7.2 3v5.4c0 4.7-2.9 8.1-7.2 10-4.3-1.9-7.2-5.3-7.2-10V5.8l7.2-3z" stroke="currentColor" stroke-width="1.8"/><path d="M9.2 12l1.8 1.8 3.8-4" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></div>
+            <h3>Protection anti-coupure</h3><p>Les minutes non consommées sont sauvegardées automatiquement. Reprenez vos appels là où vous les avez laissés.</p>
+          </article>
         </div>
       </section>
+    </section>
 
-      <div id="callConsole" class="card call-console" hidden>
-        <div class="section-header">
-          <h2>Appel en cours</h2>
-          <span id="callStatusBadge" class="user-role-badge">EN DIRECT</span>
-        </div>
-        <div class="call-timer" id="callTimer">00:00</div>
-        <p id="callMeta">Connexion à votre conseiller…</p>
-        <div class="hero-cta-row">
-          <button type="button" class="danger" id="btnEndCall">Raccrocher</button>
-        </div>
-        <p class="payment-security-note">🛡️ Protection anti-coupure : les minutes non consommées sont sauvegardées automatiquement.</p>
+    <section id="view-agent" class="view agent-console" hidden>
+      <div class="agent-header">
+        <h2>Console Agent</h2>
+        <button class="ghost" id="agentLogoutBtn" type="button">Déconnexion</button>
+      </div>
+      <div class="agent-welcome" id="agentWelcomeMsg" hidden>
+        <p>Bienvenue, <span id="agentNameDisplay"></span>!</p>
+        <p>Prêt à aider vos clients.</p>
+      </div>
+      <div class="agent-login-prompt" id="agentLoginPrompt">
+        <h3>Accès Agent</h3>
+        <form id="agentLoginForm" class="stack">
+          <label class="auth-field">Identifiant
+            <input type="text" id="agentLoginId" name="loginId" placeholder="ex : agent007" required autocomplete="username" />
+          </label>
+          <label class="auth-field">Mot de passe
+            <input type="password" id="agentLoginPassword" name="password" placeholder="••••••••" required autocomplete="current-password" />
+          </label>
+          <div id="agentLoginError" class="auth-error" hidden></div>
+          <button type="submit" class="primary" id="agentLoginBtn">Se connecter</button>
+        </form>
       </div>
 
-      <div id="callRoom" class="call-room" hidden>
-        <div class="call-room-header">
-          <div>
-            <strong id="callRoomTitle">Salle d'appel BAL'ART</strong>
-            <small id="callRoomTicket">Ticket Sandbox</small>
+      <div class="agent-console-inner" id="agentConsole" hidden>
+        <div class="agent-stats" id="agentStats">
+          <div class="agent-stat">
+            <span class="stat-label">Appels en cours</span>
+            <span class="stat-value" id="activeCallCount">0</span>
           </div>
-          <span id="callRoomTimer" class="call-room-timer">00:00</span>
-        </div>
-        <div class="call-room-grid">
-          <div class="call-video-stage">
-            <video id="remoteVideo" autoplay playsinline></video>
-            <video id="localVideo" autoplay playsinline muted></video>
-            <div id="callRoomStatus" class="call-room-status">Connexion à votre conseiller…</div>
+          <div class="agent-stat">
+            <span class="stat-label">Durée totale</span>
+            <span class="stat-value" id="totalCallDuration">00:00</span>
           </div>
-          <aside class="call-chat-panel">
-            <strong>Chat direct</strong>
-            <div id="callChatMessages" class="call-chat-messages"></div>
-            <form id="callChatForm" class="call-chat-form">
-              <input id="callChatInput" type="text" placeholder="Votre message…" autocomplete="off" />
-              <button type="submit" class="primary">Envoyer</button>
-            </form>
-          </aside>
+          <div class="agent-stat">
+            <span class="stat-label">Solde actuel</span>
+            <span class="stat-value" id="agentBalanceDisplay">0.00 HTG</span>
+          </div>
         </div>
-        <div class="call-room-controls">
-          <button type="button" class="hero-sub-btn" id="toggleMicBtn">Couper le micro</button>
-          <button type="button" class="hero-sub-btn" id="toggleAudioOnlyBtn">Mode Audio Pur</button>
-          <button type="button" class="danger" id="hangupBtn">Raccrocher</button>
+
+        <div class="agent-actions" id="agentActions">
+          <button type="button" class="primary" id="agentStartCallBtn" disabled>Débuter un appel</button>
+          <button type="button" class="secondary" id="agentEndCallBtn" disabled>Terminer l'appel</button>
         </div>
+
+        <div class="agent-history" id="agentCallHistory">
+          <h3>Historique des appels</h3>
+          <div id="callHistoryList" class="call-history-list"></div>
+        </div>
+        <button type="button" class="hero-sub-btn" id="checkBalanceBtn" style="width:100%;margin-top:10px;">Vérifier mon solde</button>
+        <div id="agentCallsList" class="agent-calls-list"></div>
       </div>
     </section>
+
     <section id="view-language" class="view"></section>
     <section id="view-admin" class="view"></section>
-    <section id="view-agent" class="view">
-      <div class="section-header">
-        <div>
-          <h2>Espace Agent</h2>
-          <p>Console réservée aux conseillers BAL'ART TeleConsult.</p>
-        </div>
-        <span id="agentStatus" class="user-role-badge">HORS LIGNE</span>
+
+    <div id="callConsole" class="card call-console" hidden>
+      <div class="section-header"><h2>Appel en cours</h2><span id="callStatusBadge" class="user-role-badge">EN DIRECT</span></div>
+      <div class="call-timer" id="callTimer">00:00</div>
+      <p id="callMeta">Connexion à votre conseiller…</p>
+      <button type="button" class="danger" id="btnEndCall">Raccrocher</button>
+    </div>
+
+    <div id="callRoom" class="call-room" hidden>
+      <div class="call-room-header">
+        <div><strong id="callRoomTitle">Salle d'appel BAL'ART</strong><small id="callRoomTicket">Ticket Sandbox</small></div>
+        <span id="callRoomTimer" class="call-room-timer">00:00</span>
       </div>
-      <div class="card">
-        <h3>Tableau de bord conseiller</h3>
-        <p id="agentWelcome">Connectez-vous pour accéder à votre console d'agent et prendre en charge les appels entrants.</p>
-        <div id="agentCallsList"></div>
-        <div class="hero-cta-row" style="margin-top:16px;">
-          <button type="button" class="btn-call-primary" id="btnAgentLogin">Connexion agent</button>
-          <button type="button" class="hero-sub-btn" id="btnAgentBack">Retour à l'accueil</button>
+      <div class="call-room-grid">
+        <div class="call-video-stage">
+          <video id="remoteVideo" autoplay playsinline></video>
+          <video id="localVideo" autoplay playsinline muted></video>
+          <div id="callRoomStatus" class="call-room-status">Connexion à votre conseiller…</div>
         </div>
+        <aside class="call-chat-panel">
+          <strong>Chat direct</strong>
+          <div id="callChatMessages" class="call-chat-messages"></div>
+          <form id="callChatForm" class="call-chat-form">
+            <input id="callChatInput" type="text" placeholder="Votre message…" autocomplete="off" />
+            <button type="submit" class="primary">Envoyer</button>
+          </form>
+        </aside>
       </div>
-    </section>
+      <div class="call-room-controls">
+        <button type="button" class="hero-sub-btn" id="toggleMicBtn">Couper le micro</button>
+        <button type="button" class="hero-sub-btn" id="toggleAudioOnlyBtn">Mode Audio Pur</button>
+        <button type="button" class="danger" id="hangupBtn">Raccrocher</button>
+      </div>
+    </div>
+
     <div id="dynamicSections"></div>
   </main>
 
   <div id="toastContainer" class="toast-container"></div>
 
   <script src="balart_3d_engine.js?v=1"></script>
-  <script src="app.js?v=5"></script>
+  <script src="app.js?v=6"></script>
 </body>
 </html>
