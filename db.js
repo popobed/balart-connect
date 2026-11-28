@@ -152,7 +152,7 @@ CREATE TABLE IF NOT EXISTS processed_payment_events (
 async function initSchema() {
   if (useTurso) {
     for (const statement of SCHEMA.split(';').map(s => s.trim()).filter(Boolean)) {
-      await libsqlClient.execute(statement);
+      await tursoExecute(statement);
     }
   } else {
     await new Promise((resolve, reject) => sqliteDb.exec(SCHEMA, err => err ? reject(err) : resolve()));
@@ -166,7 +166,7 @@ async function initSchema() {
 
 async function run(sql, params = []) {
   if (useTurso) {
-    const result = await libsqlClient.execute({ sql, args: params });
+    const result = await tursoExecute({ sql, args: params });
     return { id: Number(result.lastInsertRowid || 0), changes: Number(result.rowsAffected || 0) };
   }
   return new Promise((resolve, reject) => {
@@ -179,7 +179,7 @@ async function run(sql, params = []) {
 
 async function get(sql, params = []) {
   if (useTurso) {
-    const result = await libsqlClient.execute({ sql, args: params });
+    const result = await tursoExecute({ sql, args: params });
     return result.rows[0] ? Object.assign({}, result.rows[0]) : undefined;
   }
   return new Promise((resolve, reject) => sqliteDb.get(sql, params, (err, row) => err ? reject(err) : resolve(row)));
@@ -187,10 +187,12 @@ async function get(sql, params = []) {
 
 async function all(sql, params = []) {
   if (useTurso) {
-    const result = await libsqlClient.execute({ sql, args: params });
+    const result = await tursoExecute({ sql, args: params });
     return result.rows.map(row => Object.assign({}, row));
   }
-  return new Promise((resolve, reject) => sqliteDb.all(sql, params, (err, rows) => err ? reject(err) : resolve(rows)));
+  return new Promise((resolve, reject) => {
+    sqliteDb.all(sql, params, (err, rows) => err ? reject(err) : resolve(rows));
+  });
 }
 
 const DEFAULT_ACCOUNTS = [
@@ -233,6 +235,22 @@ async function saveRemainingSeconds(ticketCode, remainingSeconds) {
   await run(`UPDATE call_tickets SET remaining_seconds=?, status=?, updated_at=datetime('now') WHERE ticket_code=?`,
     [remaining, remaining === 0 ? 'completed' : 'active', ticketCode]);
   return get('SELECT * FROM call_tickets WHERE ticket_code = ?', [ticketCode]);
+}
+
+async function tursoExecute(statement, retries = 3) {
+  let lastError;
+  for (let attempt = 0; attempt < retries; attempt += 1) {
+    try {
+      return await libsqlClient.execute(statement);
+    } catch (error) {
+      lastError = error;
+      const code = String(error && (error.code || error.cause && error.cause.code) || '');
+      const transient = code === 'ECONNRESET' || code === 'ECONNREFUSED' || code === 'ETIMEDOUT' || code === 'UND_ERR_SOCKET';
+      if (!transient || attempt === retries - 1) throw error;
+      await new Promise(resolve => setTimeout(resolve, 150 * (attempt + 1)));
+    }
+  }
+  throw lastError;
 }
 
 module.exports = {

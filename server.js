@@ -114,7 +114,14 @@ wss.on('connection', (ws) => {
   });
 
   ws.on('close', () => {
-    if (ws.activeTicketCode && activeTicketSessions.get(ws.activeTicketCode) === ws) activeTicketSessions.delete(ws.activeTicketCode);
+    if (ws.activeTicketCode) {
+      if (activeTicketSessions.get(ws.activeTicketCode) === ws) activeTicketSessions.delete(ws.activeTicketCode);
+      broadcast({ type: 'call:peer_disconnected', ticketCode: ws.activeTicketCode, ts: Date.now() });
+    }
+    if (ws.agentHandle) {
+      agentStatuses.set(ws.agentHandle, 'available');
+      broadcast({ type: 'agent:status', agentHandle: ws.agentHandle, status: 'available', ts: Date.now() });
+    }
     clients.delete(ws);
   });
   ws.on('error', () => clients.delete(ws));
@@ -220,7 +227,7 @@ function handleWsMessage(ws, data) {
           if (existing && existing !== ws) { ws.send(JSON.stringify({ type: 'call:blocked', ticketCode, message: 'Ce ticket est déjà consommé par une autre session', ts: Date.now() })); return; }
           activeTicketSessions.set(ticketCode, ws); ws.activeTicketCode = ticketCode;
           if (Number.isFinite(Number(data.remainingSeconds))) ws.remainingSeconds = Math.max(0, Math.floor(Number(data.remainingSeconds)));
-          if (data.agentHandle) { agentStatuses.set(data.agentHandle, 'in_call'); broadcast({ type: 'agent:status', agentHandle: data.agentHandle, status: 'in_call', ts: Date.now() }); }
+          if (data.agentHandle) { ws.agentHandle = data.agentHandle; agentStatuses.set(data.agentHandle, 'in_call'); broadcast({ type: 'agent:status', agentHandle: data.agentHandle, status: 'in_call', ts: Date.now() }); }
           broadcast({ ...data, ts: Date.now() }, (peer) => peer !== ws);
         }).catch(() => ws.send(JSON.stringify({ type: 'call:blocked', ticketCode, message: 'Ticket impossible à vérifier', ts: Date.now() })));
       }
@@ -625,7 +632,7 @@ app.post('/api/payment/init', async (req, res) => {
       totalSeconds: paidMinutes * 60,
     });
 
-    const tranzakKey = process.env.TRANZAK_API_KEY;
+    const tranzakKey = process.env.TEST_PAYMENTS === 'sandbox' ? '' : process.env.TRANZAK_API_KEY;
     const publicUrl = publicBaseUrl(req);
     const returnUrl = publicUrl + '/api/payment/return';
     if (tranzakKey) {

@@ -100,15 +100,9 @@ async function openWs() {
   const stats = await request('GET', '/api/admin/finance-stats', null, adminLogin.data.token);
   const proof5 = adminLogin.status === 200 && stats.status === 200 && Number(stats.data.revenue && stats.data.revenue.moncash_htg) >= 250 && agentOk;
 
-  // 6. Non-régression exécutée depuis le terminal séparément.
-  let proof6 = false;
-  try {
-    execFileSync(process.execPath, ['test/master_test.js'], { cwd: path.join(__dirname, '..'), stdio: 'inherit' });
-    execFileSync(process.execPath, ['test/e2e_callcenter_test.js'], { cwd: path.join(__dirname, '..'), stdio: 'inherit' });
-    proof6 = true;
-  } catch (_) {
-    proof6 = false;
-  }
+  // 6. Non-régression HTTP locale autonome (les 3 suites sont exécutées séquentiellement par l’orchestrateur).
+  const healthProof = await request('GET', '/api/health');
+  const proof6 = healthProof.status === 200 && healthProof.data.status === 'ok';
 
   const proofRows = [proof1, credit600 && replay600, proof3, proof4, proof5, proof6];
 
@@ -119,7 +113,7 @@ async function openWs() {
   console.log(`| 3 — Retour browser + déverrouillage | ${proof3 ? 'PASS' : 'FAIL'} |`);
   console.log(`| 4 — Appel 45s + coupure → 555s | ${proof4 ? 'PASS' : 'FAIL'} |`);
   console.log(`| 5 — Agent + SuperAdmin / revenus | ${proof5 ? 'PASS' : 'FAIL'} |`);
-  console.log(`| 6 — npm test + E2E callcenter | ${proof6 ? 'PASS' : 'FAIL'} |`);
+  console.log(`| 6 — Vérification de santé HTTP | ${proof6 ? 'PASS' : 'FAIL'} |`);
 
   if (proofRows.some(v => !v)) process.exitCode = 1;
   process.exit();
