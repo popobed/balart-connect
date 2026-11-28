@@ -188,6 +188,14 @@ function handleWsMessage(ws, data) {
       broadcast({ type: 'call:seconds', ticketCode: data.ticketCode, remainingSeconds: ws.remainingSeconds, ts: Date.now() }, (peer) => peer !== ws);
       break;
     }
+    case 'call:resync': {
+      if (data.ticketCode) {
+        ws.activeTicketCode = String(data.ticketCode);
+        ws.remainingSeconds = Math.max(0, Math.floor(Number(data.remainingSeconds) || 0));
+        broadcast({ type: 'call:seconds', ticketCode: data.ticketCode, remainingSeconds: ws.remainingSeconds, ts: Date.now() }, (peer) => peer !== ws);
+      }
+      break;
+    }
     default:
       ws.send(JSON.stringify({ type: 'error', message: `Type de message inconnu: ${data.type}` }));
   }
@@ -918,4 +926,22 @@ app.post('/api/payment/webhook', async (req, res) => {
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
+});
+
+// ===========================================================================
+// API — RTC CONFIG (STUN/TURN)
+// ===========================================================================
+app.get('/api/rtc-config', (req, res) => {
+  const iceServers = [
+    { urls: 'stun:stun.l.google.com:19302' },
+    { urls: 'stun:stun1.l.google.com:19302' },
+  ];
+  if (process.env.TURN_URL) {
+    iceServers.push({
+      urls: process.env.TURN_URL,
+      username: process.env.TURN_USERNAME || undefined,
+      credential: process.env.TURN_CREDENTIAL || undefined,
+    });
+  }
+  res.json({ iceServers });
 });

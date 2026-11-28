@@ -453,16 +453,24 @@ async function launchCall() {
     btn.textContent = 'Lancer l\'appel';
   }
 }
+var wsReconnectDelay = 2000;
+var wsReconnectTimer = null;
+
 function connectCallWebSocket() {
   if (state.ws && state.ws.readyState <= 1) return state.ws;
   var protocol = location.protocol === 'https:' ? 'wss:' : 'ws:';
   var ws = new WebSocket(protocol + '//' + location.host + '/ws');
   state.ws = ws;
   ws.addEventListener('open', function(){
+    wsReconnectDelay = 2000;
+    if (wsReconnectTimer) clearTimeout(wsReconnectTimer);
     var pill = qs('#wsStatusPill');
     var text = qs('#wsStatusText');
     if (pill) pill.className = 'ws-status-pill';
     if (text) text.textContent = '● Agents en ligne';
+    if (activeTicketCode) {
+      ws.send(JSON.stringify({ type: 'call:resync', ticketCode: activeTicketCode, remainingSeconds: activeCallSeconds, ts: Date.now() }));
+    }
   });
   ws.addEventListener('message', function(event){
     var data = {};
@@ -474,6 +482,8 @@ function connectCallWebSocket() {
     var text = qs('#wsStatusText');
     if (pill) pill.className = 'ws-status-pill connecting';
     if (text) text.textContent = 'Connexion réelle…';
+    wsReconnectDelay = Math.min(30000, wsReconnectDelay * 2);
+    wsReconnectTimer = setTimeout(function(){ connectCallWebSocket(); }, wsReconnectDelay);
   });
   return ws;
 }
@@ -609,7 +619,12 @@ async function startCallMedia(agentMode) {
     }
     localMediaStream = await navigator.mediaDevices.getUserMedia({audio:true, video:!audioOnlyMode});
     qs('#localVideo').srcObject = localMediaStream;
-    peerConnection = new RTCPeerConnection({iceServers:[{urls:'stun:stun.l.google.com:19302'}]});
+    var rtcConfig = { iceServers: [{ urls: 'stun:stun.l.google.com:19302' }, { urls: 'stun:stun1.l.google.com:19302' }] };
+    try {
+      var rtcResponse = await fetch('/api/rtc-config', { credentials: 'same-origin' });
+      if (rtcResponse.ok) rtcConfig = await rtcResponse.json();
+    } catch (e) {}
+    peerConnection = new RTCPeerConnection(rtcConfig);
     localMediaStream.getTracks().forEach(function(track){ peerConnection.addTrack(track, localMediaStream); });
     peerConnection.onicecandidate = function(event){
       if (event.candidate) wsCallSend({type:'webrtc:ice', ticketCode:activeTicketCode, candidate:event.candidate});
