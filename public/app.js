@@ -576,11 +576,12 @@ async function initAndConfirmSandboxPayment(phone, operator, plan) {
   });
   activeTicketCode = init.ticket_code;
   activeCallSeconds = plan.minutes * 60;
+  var paymentSignature = init.payment_signature;
   qs('#payError').hidden = false;
   qs('#payError').className = 'resume-balance-success';
   qs('#payError').textContent = 'Confirmation Sandbox — ticket ' + init.ticket_code;
   var confirm = await api('/api/payment/confirm', {
-    method:'POST', body:JSON.stringify({ticket_code:init.ticket_code})
+    method:'POST', body:JSON.stringify({ticket_code:init.ticket_code, payment_signature:paymentSignature})
   });
   if (!confirm.confirmed) throw new Error('Confirmation de paiement échouée');
   return confirm;

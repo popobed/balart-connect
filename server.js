@@ -15,6 +15,7 @@ const bcrypt = require('bcryptjs');
 const jwt = require('jsonwebtoken');
 const { WebSocketServer } = require('ws');
 const fs = require('fs');
+const crypto = require('crypto');
 
 const { initSchema, seedDefaultAccounts, run, get, all } = require('./db');
 const callTickets = require('./db');
@@ -571,7 +572,6 @@ app.post('/api/payment/init', async (req, res) => {
       return res.status(400).json({ error: 'minutes et amount_htg valides requis' });
     }
 
-    const crypto = require('crypto');
     const ticketCode = 'BA-' + crypto.randomBytes(12).toString('hex').toUpperCase();
     const ticket = await callTickets.createCallTicket({
       ticketCode,
@@ -591,6 +591,11 @@ app.post('/api/payment/init', async (req, res) => {
       confirmationUrl = (process.env.PUBLIC_BASE_URL || `http://localhost:${PORT}`) + '/api/payment/confirm';
     }
 
+    const paymentSecret = process.env.PAYMENT_WEBHOOK_SECRET || JWT_SECRET;
+    const paymentSignature = crypto.createHmac('sha256', paymentSecret)
+      .update(ticket.ticket_code + '|' + normalizedPhone + '|' + paymentOperator + '|' + amount + '|' + paidMinutes)
+      .digest('hex');
+
     res.status(201).json({
       ticket_code: ticket.ticket_code,
       status: 'pending',
@@ -599,6 +604,7 @@ app.post('/api/payment/init', async (req, res) => {
       amount_htg: amount,
       minutes: paidMinutes,
       payment_url: confirmationUrl,
+      payment_signature: paymentSignature,
       sandbox_confirmation: live ? null : { ticket_code: ticket.ticket_code },
     });
   } catch (err) {
@@ -614,6 +620,18 @@ app.post('/api/payment/confirm', async (req, res) => {
     const ticket = await callTickets.get('SELECT * FROM call_tickets WHERE ticket_code = ?', [ticketCode]);
     if (!ticket) return res.status(404).json({ error: 'Ticket introuvable' });
     if (ticket.status === 'cancelled') return res.status(409).json({ error: 'Ticket annulé' });
+
+    const providedSignature = String((req.body || {}).payment_signature || '').trim();
+    if (!providedSignature) return res.status(401).json({ error: 'payment_signature requis' });
+
+    const paymentSecret = process.env.PAYMENT_WEBHOOK_SECRET || JWT_SECRET;
+    const expectedSignature = crypto.createHmac('sha256', paymentSecret)
+      .update(ticket.ticket_code + '|' + ticket.client_phone + '|' + ticket.operator + '|' + ticket.amount_htg + '|' + Math.floor(ticket.total_seconds / 60))
+      .digest('hex');
+    if (!/^[a-f0-9]{64}$/i.test(providedSignature)) return res.status(403).json({ error: 'Signature de paiement invalide' });
+    if (!crypto.timingSafeEqual(Buffer.from(providedSignature, 'hex'), Buffer.from(expectedSignature, 'hex'))) {
+      return res.status(403).json({ error: 'Signature de paiement invalide' });
+    }
 
     let callId = null;
     if (ticket.status !== 'paid' && ticket.status !== 'active' && ticket.status !== 'completed') {
