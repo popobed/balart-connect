@@ -114,12 +114,7 @@ wss.on('connection', (ws) => {
   });
 
   ws.on('close', () => {
-    if (ws.activeTicketCode) {
-      const remaining = Math.max(0, Math.floor(Number(ws.remainingSeconds) || 0));
-      callTickets.saveRemainingSeconds(ws.activeTicketCode, remaining).catch(() => {});
-      broadcast({ type: 'call:peer_disconnected', ticketCode: ws.activeTicketCode, remainingSeconds: remaining, ts: Date.now() });
-      broadcast({ type: 'call:hangup', ticketCode: ws.activeTicketCode, remainingSeconds: remaining, ts: Date.now() });
-    }
+    if (ws.activeTicketCode && activeTicketSessions.get(ws.activeTicketCode) === ws) activeTicketSessions.delete(ws.activeTicketCode);
     clients.delete(ws);
   });
   ws.on('error', () => clients.delete(ws));
@@ -630,7 +625,9 @@ app.post('/api/payment/init', async (req, res) => {
       totalSeconds: paidMinutes * 60,
     });
 
-    const tranzakKey = process.env.PAYMENT_MODE === 'sandbox' ? '' : process.env.TRANZAK_API_KEY;
+    const tranzakKey = process.env.TRANZAK_API_KEY;
+    const publicUrl = publicBaseUrl(req);
+    const returnUrl = publicUrl + '/api/payment/return';
     if (tranzakKey) {
       const baseUrl = String(process.env.TRANZAK_BASE_URL || 'https://tranzak.co').replace(/\/$/, '');
       const referenceUrl = encodeURIComponent(ticketCode);
@@ -643,7 +640,7 @@ app.post('/api/payment/init', async (req, res) => {
           const existingPayment = existingJson.data;
           if (existingPayment && existingPayment.status !== 'completed' && existingPayment.status !== 'failed') {
             await run('UPDATE call_tickets SET tranzak_transaction_id=?, payment_status=? WHERE ticket_code=?', [existingPayment.transaction_id, existingPayment.status, ticketCode]);
-            return res.status(201).json({ ticket_code: ticket.ticket_code, status: 'pending', mode: 'tranzak', operator: paymentOperator, amount_htg: amount, minutes: paidMinutes, payment_url: existingJson.payment_url || null, sandbox_confirmation: null, tranzak_transaction_id: existingPayment.transaction_id });
+            return res.status(201).json({ ticket_code: ticket.ticket_code, status: 'pending', mode: 'tranzak', operator: paymentOperator, amount_htg: amount, minutes: paidMinutes, payment_url: existingJson.payment_url || null, return_url: returnUrl, sandbox_confirmation: null, tranzak_transaction_id: existingPayment.transaction_id });
           }
         }
       } catch (e) {}
@@ -660,6 +657,7 @@ app.post('/api/payment/init', async (req, res) => {
           reference: ticketCode,
           description: 'Forfait BAL\'ART ' + paidMinutes + ' minutes',
           metadata: { ticket_code: ticketCode, phone: normalizedPhone, minutes: paidMinutes },
+          return_url: returnUrl,
         }),
       });
       const createJson = await createResponse.json().catch(() => ({}));
@@ -676,6 +674,7 @@ app.post('/api/payment/init', async (req, res) => {
         amount_htg: amount,
         minutes: paidMinutes,
         payment_url: createJson.payment_url,
+        return_url: returnUrl,
         tranzak_transaction_id: createJson.transaction_id,
         sandbox_confirmation: null,
       });
@@ -694,6 +693,7 @@ app.post('/api/payment/init', async (req, res) => {
       amount_htg: amount,
       minutes: paidMinutes,
       payment_url: confirmationUrl,
+      return_url: returnUrl,
       payment_signature: paymentSignature,
       sandbox_confirmation: { ticket_code: ticket.ticket_code },
     });
