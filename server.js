@@ -14,6 +14,7 @@ const compression = require('compression');
 const bcrypt = require('bcryptjs');
 const jwt = require('jsonwebtoken');
 const { WebSocketServer } = require('ws');
+const fs = require('fs');
 
 const { initSchema, seedDefaultAccounts, run, get, all } = require('./db');
 const callTickets = require('./db');
@@ -566,22 +567,25 @@ app.post('/api/payment/init', async (req, res) => {
       totalSeconds: paidMinutes * 60,
     });
 
-    const sandbox = String(process.env.PAYMENT_MODE || 'sandbox').toLowerCase() !== 'live';
-    const confirmationUrl = sandbox
-      ? `http://localhost:${PORT}/api/payment/confirm`
-      : paymentOperator === 'moncash'
-        ? (process.env.MONCASH_PAYMENT_URL || 'https://sandbox.moncashbutton.digicelgroup.com/MonCash-middleware/Payment')
-        : (process.env.NATCASH_PAYMENT_URL || 'https://sandbox.natcash.com/payment');
+    const live = String(process.env.PAYMENT_MODE || 'sandbox').toLowerCase() === 'live';
+    let confirmationUrl;
+    if (live) {
+      confirmationUrl = paymentOperator === 'moncash'
+        ? await moncashCreateLivePayment(ticket)
+        : await natcashCreateLivePayment(ticket);
+    } else {
+      confirmationUrl = (process.env.PUBLIC_BASE_URL || `http://localhost:${PORT}`) + '/api/payment/confirm';
+    }
 
     res.status(201).json({
       ticket_code: ticket.ticket_code,
       status: 'pending',
-      mode: sandbox ? 'sandbox' : 'live',
+      mode: live ? 'live' : 'sandbox',
       operator: paymentOperator,
       amount_htg: amount,
       minutes: paidMinutes,
       payment_url: confirmationUrl,
-      sandbox_confirmation: sandbox ? { ticket_code: ticket.ticket_code } : null,
+      sandbox_confirmation: live ? null : { ticket_code: ticket.ticket_code },
     });
   } catch (err) {
     res.status(500).json({ error: err.message });
@@ -720,6 +724,190 @@ app.get('/api/admin/finance-stats', async (req, res) => {
       advisors,
       updated_at: new Date().toISOString(),
     });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// Charge automatiquement un fichier .env local s’il existe, sans ajouter de dépendance npm.
+function loadLocalEnv() {
+  const envPath = path.join(__dirname, '.env');
+  if (!fs.existsSync(envPath)) return;
+  const lines = fs.readFileSync(envPath, 'utf8').split(/\r?\n/);
+  for (const line of lines) {
+    const trimmed = line.trim();
+    if (!trimmed || trimmed.startsWith('#')) continue;
+    const separator = trimmed.indexOf('=');
+    if (separator <= 0) continue;
+    const key = trimmed.slice(0, separator).trim();
+    const value = trimmed.slice(separator + 1).trim();
+    if (!process.env[key]) process.env[key] = value;
+  }
+}
+loadLocalEnv();
+
+async function moncashCreateLivePayment(ticket) {
+  const clientId = process.env.MONCASH_CLIENT_ID;
+  const clientSecret = process.env.MONCASH_CLIENT_SECRET;
+  if (!clientId || !clientSecret) throw new Error('MONCASH_CLIENT_ID/MONCASH_CLIENT_SECRET requis en mode live');
+
+  const oauthUrl = process.env.MONCASH_OAUTH_URL;
+  const oauthResponse = await fetch(oauthUrl, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded', 'Accept': 'application/json' },
+    body: new URLSearchParams({ grant_type: 'client_credentials', scope: 'read write' }).toString(),
+  });
+  if (!oauthResponse.ok) throw new Error('OAuth2 MonCash Business refusé');
+  const oauth = await oauthResponse.json();
+
+  const paymentResponse = await fetch(process.env.MONCASH_PAYMENT_URL, {
+    method: 'POST',
+    headers: { 'Authorization': 'Bearer ' + oauth.access_token, 'Content-Type': 'application/json', 'Accept': 'application/json' },
+    body: JSON.stringify({
+      amount: ticket.amount_htg,
+      orderId: ticket.ticket_code,
+      businessNumber: ticket.client_phone,
+      returnUrl: (process.env.PUBLIC_BASE_URL || 'http://localhost:5000') + '/api/payment/confirm',
+      cancelUrl: (process.env.PUBLIC_BASE_URL || 'http://localhost:5000') + '/?payment=cancelled',
+    }),
+  });
+  if (!paymentResponse.ok) throw new Error('Création PaymentCreator MonCash refusée');
+  const payment = await paymentResponse.json();
+  return payment.payment_url || payment.redirectUrl || payment.url || null;
+}
+
+async function natcashCreateLivePayment(ticket) {
+  const merchantId = process.env.NATCASH_MERCHANT_ID;
+  const apiKey = process.env.NATCASH_API_KEY;
+  const paymentUrl = process.env.NATCASH_PAYMENT_URL;
+  if (!merchantId || !apiKey || !paymentUrl) throw new Error('Configuration NatCash live incomplète');
+  const response = await fetch(paymentUrl, {
+    method: 'POST',
+    headers: { 'Authorization': 'Bearer ' + apiKey, 'Content-Type': 'application/json', 'Accept': 'application/json' },
+    body: JSON.stringify({ merchant_id: merchantId, ticket_code: ticket.ticket_code, amount_htg: ticket.amount_htg, phone: ticket.client_phone, webhook_url: process.env.NATCASH_WEBHOOK_URL || '' }),
+  });
+  if (!response.ok) throw new Error('Création passerelle NatCash refusée');
+  const payment = await response.json();
+  return payment.payment_url || payment.redirectUrl || payment.url || null;
+}
+
+// Webhook NatCash (sandbox)
+app.post('/api/payment/webhook/natcash', async (req, res) => {
+  try {
+    const { ticket_code, status, message } = req.body || {};
+    if (!ticket_code || !status) return res.status(400).json({ error: 'ticket_code et status requis' });
+
+    const ticket = await callTickets.get('SELECT * FROM call_tickets WHERE ticket_code = ?', [ticket_code]);
+    if (!ticket) return res.status(404).json({ error: 'Ticket introuvable' });
+
+    let newStatus = status;
+    if (status === 'payed') newStatus = 'paid';
+    if (status === 'cancelled') newStatus = 'cancelled';
+
+    await callTickets.run(
+      `UPDATE call_tickets
+       SET status = ?, updated_at = datetime('now')
+       WHERE ticket_code = ?`,
+      [newStatus, ticket_code]
+    );
+
+    if (newStatus === 'paid') {
+      const callResult = await callTickets.run(
+        `INSERT INTO language_calls (user_handle, target_language, level, status)
+         VALUES (?, 'fr', ?, 'pending')`,
+        ['guest_' + String(ticket.client_phone).slice(-8), `${ticket.operator} · ${Math.floor(ticket.total_seconds / 60)} min`]
+      );
+      const callId = callResult.id;
+
+      broadcast({
+        type: 'language:call_incoming',
+        callId,
+        ticketCode: ticket_code,
+        userHandle: 'guest_' + String(ticket.client_phone).slice(-8),
+        targetLanguage: 'fr',
+        level: `${ticket.operator} · ${Math.floor(ticket.total_seconds / 60)} min`,
+        ts: Date.now(),
+      });
+    }
+
+    res.json({ received: true, ticket_code, status, message });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// Webhook MonCash (sandbox)
+app.post('/api/payment/webhook/moncash', async (req, res) => {
+  try {
+    const { ticket_code, status, message } = req.body || {};
+    if (!ticket_code || !status) return res.status(400).json({ error: 'ticket_code et status requis' });
+
+    const ticket = await callTickets.get('SELECT * FROM call_tickets WHERE ticket_code = ?', [ticket_code]);
+    if (!ticket) return res.status(404).json({ error: 'Ticket introuvable' });
+
+    let newStatus = status;
+    if (status === 'payed') newStatus = 'paid';
+    if (status === 'cancelled') newStatus = 'cancelled';
+
+    await callTickets.run(
+      `UPDATE call_tickets
+       SET status = ?, updated_at = datetime('now')
+       WHERE ticket_code = ?`,
+      [newStatus, ticket_code]
+    );
+
+    if (newStatus === 'paid') {
+      const callResult = await callTickets.run(
+        `INSERT INTO language_calls (user_handle, target_language, level, status)
+         VALUES (?, 'fr', ?, 'pending')`,
+        ['guest_' + String(ticket.client_phone).slice(-8), `${ticket.operator} · ${Math.floor(ticket.total_seconds / 60)} min`]
+      );
+      const callId = callResult.id;
+
+      broadcast({
+        type: 'language:call_incoming',
+        callId,
+        ticketCode: ticket_code,
+        userHandle: 'guest_' + String(ticket.client_phone).slice(-8),
+        targetLanguage: 'fr',
+        level: `${ticket.operator} · ${Math.floor(ticket.total_seconds / 60)} min`,
+        ts: Date.now(),
+      });
+    }
+
+    res.json({ received: true, ticket_code, status, message });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.post('/api/payment/webhook', async (req, res) => {
+  try {
+    const body = req.body || {};
+    const ticketCode = String(body.ticket_code || body.orderId || body.order_id || body.reference || '').trim();
+    if (!ticketCode) return res.status(400).json({ error: 'ticket_code requis' });
+
+    const ticket = await callTickets.get('SELECT * FROM call_tickets WHERE ticket_code = ?', [ticketCode]);
+    if (!ticket) return res.status(404).json({ error: 'Ticket introuvable' });
+
+    const statusText = String(body.status || body.payment_status || body.state || '').toLowerCase();
+    const paid = body.paid === true || body.confirmed === true || statusText.includes('paid') || statusText.includes('success') || statusText.includes('confirmed');
+    const cancelled = statusText.includes('cancel') || statusText.includes('fail') || statusText.includes('expired');
+
+    if (cancelled) {
+      await callTickets.run("UPDATE call_tickets SET status='cancelled', updated_at=datetime('now') WHERE ticket_code=?", [ticketCode]);
+      return res.json({ received: true, confirmed: false, ticket_code: ticketCode, status: 'cancelled' });
+    }
+    if (!paid) return res.status(202).json({ received: true, confirmed: false, ticket_code: ticketCode, status: 'pending' });
+
+    await callTickets.run("UPDATE call_tickets SET status='paid', remaining_seconds=total_seconds, updated_at=datetime('now') WHERE ticket_code=?", [ticketCode]);
+    const callResult = await callTickets.run(
+      `INSERT INTO language_calls (user_handle, target_language, level, status)
+       VALUES (?, 'fr', ?, 'pending')`,
+      ['guest_' + String(ticket.client_phone).slice(-8), `${ticket.operator} · ${Math.floor(ticket.total_seconds / 60)} min`]
+    );
+    broadcast({ type: 'language:call_incoming', callId: callResult.id, ticketCode, userHandle: 'guest_' + String(ticket.client_phone).slice(-8), ts: Date.now() });
+    res.json({ received: true, confirmed: true, ticket_code: ticketCode, status: 'paid' });
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
