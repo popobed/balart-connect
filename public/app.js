@@ -530,7 +530,7 @@ function handleCallWebSocketMessage(data) {
 }
 function bootstrap() {
   initTopBar();
-  initGlobalClickDelegation();
+  initAgentLoginForm();
   restoreSession();
   var savedLang = null;
   try { savedLang = localStorage.getItem('balart_language'); } catch (e) {}
@@ -802,4 +802,32 @@ async function loadFinanceStats() {
   } catch (error) {
     toast(error.message || 'Chargement financier impossible', 'danger');
   }
+}
+
+function initAgentLoginForm() {
+  var form = qs('#agentLoginForm');
+  if (!form) return;
+  form.addEventListener('submit', function(event) {
+    event.preventDefault();
+    var handle = qs('#agentLoginId').value.trim();
+    var password = qs('#agentLoginPassword').value;
+    var error = qs('#agentLoginError');
+    api('/api/auth/login', {method:'POST', body:JSON.stringify({handle:handle, password:password})}).then(function(data){
+      currentUser = data;
+      saveSession(data);
+      refreshTopBar();
+      var prompt = qs('#agentLoginPrompt');
+      var consolePanel = qs('#agentConsole');
+      var welcome = qs('#agentWelcomeMsg');
+      var name = qs('#agentNameDisplay');
+      if (prompt) prompt.hidden = true;
+      if (consolePanel) consolePanel.hidden = false;
+      if (welcome) welcome.hidden = false;
+      if (name) name.textContent = data.handle;
+      renderAgentView();
+      toast('Connexion agent réussie.', 'success');
+    }).catch(function(err){
+      if (error) { error.textContent = err.message; error.hidden = false; }
+    });
+  });
 }

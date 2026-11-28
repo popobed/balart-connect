@@ -276,6 +276,8 @@ button.ghost.small { padding: 5px 11px; font-size: .76rem; border-radius: 999px;
   box-shadow: 0 16px 38px rgba(15, 23, 42, 0.09);
   min-height: 290px;
   min-width: 420px;
+  box-sizing: border-box;
+  overflow: hidden;
 }
 .plans-section, .guarantees-section { margin-top: 54px; }
 .section-heading { display: flex; align-items: flex-end; justify-content: space-between; margin-bottom: 18px; }
@@ -411,9 +413,9 @@ button.secondary {
 .live-agent-row {
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: 8px;
   width: 100%;
-  padding-right: 4px;
+  box-sizing: border-box;
 }
 .live-agent-avatar {
   width: 38px;
@@ -459,7 +461,10 @@ button.secondary {
   text-align: center;
 }
 .live-agent-call {
-  margin-right: 2px;
+  box-sizing: border-box;
+  padding: 6px 12px;
+  margin-right: 0;
+  flex: 0 0 auto;
   white-space: nowrap;
 }
 .agent-ringing-badge {
