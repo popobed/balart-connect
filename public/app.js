@@ -98,12 +98,13 @@ function esc(s) { return String(s).replace(/[&<>"']/g, function(c) { return { '&
 function toast(msg, type) {
   var container = qs('#toastContainer');
   if (!container) return;
+  while (container.children.length >= 3) container.removeChild(container.firstElementChild);
   var el = document.createElement('div');
   el.className = 'toast' + (type ? ' ' + type : '');
   el.textContent = msg;
   container.appendChild(el);
   setTimeout(function(){ el.classList.add('show'); }, 10);
-  setTimeout(function(){ el.classList.remove('show'); setTimeout(function(){ container.removeChild(el); }, 300); }, 3500);
+  setTimeout(function(){ el.classList.remove('show'); setTimeout(function(){ if (el.parentNode) container.removeChild(el); }, 300); }, 3500);
 }
 function api(path, options) {
   options = options || {};
@@ -369,11 +370,8 @@ function endCall(reason) {
   qs('#callConsole').hidden = true;
   var remainingMinutes = Math.max(0, Math.ceil(callRemainingSeconds / 60));
   try { localStorage.setItem('balart_remaining_minutes', String(remainingMinutes)); } catch (e) {}
-  var msg = 'Appel termine. ';
-  if (reason === 'timeout') msg += 'Duree ecoulee. ';
-  else if (reason === 'user') msg += 'Vous avez raccroche. ';
-  msg += remainingMinutes + ' minute(s) restante(s) sauvegardee(s).';
-  toast(msg, 'success');
+  var message = (reason === 'timeout' ? 'Temps écoulé.' : 'Appel terminé.') + ' ' + remainingMinutes + ' minute(s) conservée(s).';
+  announceCallEnded(message);
   selectedPlanId = null;
   selectedProvider = null;
 }
@@ -664,14 +662,22 @@ function appendCallChatMessage(handle, text, mine) {
 }
 
 function endCallRoom(reason) {
+  var room = qs('#callRoom');
+  if (!callRoomOpen && room && room.hidden) return;
   if (callInterval) clearInterval(callInterval);
+  callInterval = null;
+  qs('#callRoom').hidden = true;
+  var remainingMinutes = Math.ceil(activeCallSeconds / 60);
+  var endedTicketCode = activeTicketCode;
+  var endedSeconds = activeCallSeconds;
+  var message = (reason === 'timeout' ? 'Temps écoulé.' : 'Appel terminé.') + ' ' + remainingMinutes + ' minute(s) conservée(s).';
+  announceCallEnded(message);
+  callRoomOpen = false;
   if (peerConnection) { peerConnection.close(); peerConnection = null; }
   if (localMediaStream) { localMediaStream.getTracks().forEach(function(track){ track.stop(); }); localMediaStream = null; }
-  wsCallSend({type:'call:hangup', ticketCode:activeTicketCode, remainingSeconds:activeCallSeconds});
-  qs('#callRoom').hidden = true;
-  callRoomOpen = false;
-  var remainingMinutes = Math.ceil(activeCallSeconds / 60);
-  toast((reason === 'timeout' ? 'Temps écoulé.' : 'Appel terminé.') + ' ' + remainingMinutes + ' minute(s) conservée(s).', 'success');
+  wsCallSend({type:'call:hangup', ticketCode:endedTicketCode, remainingSeconds:endedSeconds});
+  activeTicketCode = null;
+  activeCallSeconds = 0;
 }
 
 /* ---------- Agent Ringtone ---------- */
@@ -727,7 +733,7 @@ function initGlobalClickDelegation() {
       switchView('agent');
       return;
     }
-    if (button.dataset.action === 'choose-plan' || button.dataset.planAmount || button.dataset.planMinutes || (button.dataset.plan && button.classList.contains('plan-card'))) {
+    if (button.dataset.action === 'choose-plan' || button.dataset.planAmount || button.dataset.planMinutes || (button.dataset.plan && (button.classList.contains('plan-card') || button.closest('.plan-card')))) {
       var planId = button.dataset.plan || (Number(button.dataset.planAmount) === 250 ? 'decouverte' : Number(button.dataset.planAmount) === 450 ? 'standard' : 'pro');
       openPaymentModal(planId);
       return;
@@ -796,7 +802,10 @@ async function loadFinanceStats() {
     var list = qs('#financeRecentTickets');
     list.innerHTML = data.recent_tickets.length
       ? data.recent_tickets.map(function(ticket){
-          return '<div class="finance-ticket-row"><div><strong>' + esc(ticket.ticket_code) + '</strong><small>' + esc(ticket.operator) + ' · ' + esc(ticket.status) + '</small></div><b>' + Number(ticket.amount_htg).toFixed(2) + ' HTG</b></div>';
+          var operator = String(ticket.operator || '').toLowerCase();
+          var operatorLabel = operator === 'natcash' ? 'NatCash' : 'MonCash';
+          var status = String(ticket.status || 'pending');
+          return '<div class="finance-ticket-row"><div class="finance-ticket-left"><strong class="finance-ticket-code">' + esc(ticket.ticket_code) + '</strong><span class="finance-ticket-meta"><span class="operator-badge ' + operator + '">' + operatorLabel + '</span><span class="ticket-status-pill ' + esc(status) + '">' + esc(status) + '</span></span></div><b class="finance-ticket-amount">' + Number(ticket.amount_htg).toFixed(2) + ' HTG</b></div>';
         }).join('')
       : '<div class="empty-state">Aucun ticket récent.</div>';
   } catch (error) {
@@ -830,4 +839,27 @@ function initAgentLoginForm() {
       if (error) { error.textContent = err.message; error.hidden = false; }
     });
   });
+}
+
+var agentEventLog = [];
+
+function pushAgentEvent(message) {
+  var text = String(message || '').trim();
+  if (!text) return;
+  agentEventLog.unshift(text);
+  agentEventLog = agentEventLog.slice(0, 3);
+  var history = qs('#callHistoryList');
+  if (history) {
+    history.innerHTML = agentEventLog.map(function(item){
+      return '<div class="call-history-event"><span class="call-history-dot"></span><span>' + esc(item) + '</span></div>';
+    }).join('');
+  }
+}
+
+var lastCallEndedMessage = '';
+function announceCallEnded(message) {
+  if (lastCallEndedMessage === message) return;
+  lastCallEndedMessage = message;
+  pushAgentEvent(message);
+  toast(message, 'success');
 }
