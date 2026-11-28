@@ -10,7 +10,7 @@
   <meta name="description" content="Bal'Art Connect, téléconsultation et interprétation à la demande en Haïti." />
   <title>Bal'Art Connect — Téléconsultation &amp; interprétation</title>
   <link id="favicon" rel="icon" type="image/svg+xml" href="" />
-  <link rel="stylesheet" href="styles.css?v=6" />
+  <link rel="stylesheet" href="styles.css?v=7" />
 </head>
 <body>
 
@@ -109,6 +109,10 @@
   <main id="app" class="app-shell">
     <section id="view-home" class="view active home-landing">
       <div class="hero-grid">
+        <video class="hero-video-backdrop" autoplay muted loop playsinline poster="/assets/hero-poster.jpg" aria-hidden="true">
+          <source src="/assets/hero-callcenter.mp4" type="video/mp4" />
+        </video>
+        <div class="hero-video-overlay" aria-hidden="true"></div>
         <div class="hero-copy">
           <div class="hero-eyebrow">BAL'ART CONNECT <span class="hero-eyebrow-divider">/</span> RÉSEAU BPO HAÏTIEN</div>
           <h1>La voix de votre entreprise,<br /><span>disponible à la seconde.</span></h1>
@@ -126,6 +130,9 @@
           <div class="network-languages"><span>LANGUES ACTIVES</span><strong>Créole <i>·</i> Français<br />Anglais <i>·</i> Espagnol</strong></div>
           <button type="button" class="network-plans-link" id="btnSeePlans">Consulter les forfaits <span aria-hidden="true">→</span></button>
         </aside>
+        <div class="hero-float-card hero-float-session"><span class="float-indicator"></span><span><strong>Session Active</strong><small>FR / EN / HT</small></span></div>
+        <div class="hero-float-card hero-float-response"><span class="float-signal">&lt; 10s</span><span><strong>Temps de réponse</strong><small>Prise en charge rapide</small></span></div>
+        <div class="hero-float-card hero-float-payment"><span class="float-check">✓</span><span><strong>MonCash / NatCash</strong><small>Paiement vérifié</small></span></div>
       </div>
 
       <section class="metrics-strip" aria-label="Indicateurs de service">
@@ -145,12 +152,7 @@
 
       <section class="expertise-section" aria-labelledby="expertiseTitle">
         <div class="section-heading"><div><span class="section-kicker">NOS PÔLES D'EXPERTISE</span><h2 id="expertiseTitle">Des solutions, à la mesure de vos échanges.</h2></div></div>
-        <div class="expertise-grid">
-          <button type="button" class="expertise-card" data-navigate="language"><span class="expertise-category">SUPPORT CLIENT &amp; BPO</span><strong>Une équipe à votre écoute.</strong><p>Gestion d'appels entrants et sortants 24/7</p><span class="expertise-arrow" aria-hidden="true">→</span></button>
-          <button type="button" class="expertise-card" data-navigate="language"><span class="expertise-category">INTERPRÉTATION OPI / VRI</span><strong>La précision du dialogue.</strong><p>Interprétation médicale, juridique et commerciale FR/EN/HT</p><span class="expertise-arrow" aria-hidden="true">→</span></button>
-          <button type="button" class="expertise-card" data-navigate="language"><span class="expertise-category">TÉLÉCONSULTATION À LA MINUTE</span><strong>Un conseil, sans détour.</strong><p>Paiement instantané MonCash &amp; NatCash sans engagement</p><span class="expertise-arrow" aria-hidden="true">→</span></button>
-          <button type="button" class="expertise-card" data-navigate="education"><span class="expertise-category">ACADÉMIES &amp; CERTIFICATIONS</span><strong>Les compétences de demain.</strong><p>Formations en direct aux métiers de la relation client</p><span class="expertise-arrow" aria-hidden="true">→</span></button>
-        </div>
+        <div id="expertiseGrid" class="expertise-grid"></div>
       </section>
 
       <section class="console-card legacy-console" aria-label="Console d'appel, agents disponibles">
@@ -242,7 +244,15 @@
 
       <section class="home-academy-section">
         <div class="academy-feature-copy"><span class="section-kicker">BAL'ART ACADEMY / FORMATION CONTINUE</span><h2>Le talent local,<br />prêt pour le monde.</h2><p>Des formations en direct aux métiers de la relation client, de l'interprétation et des opérations BPO.</p><button class="btn-call-primary" type="button" data-navigate="education">Découvrir les formations <span aria-hidden="true">→</span></button></div>
-        <div class="academy-feature-mark" aria-hidden="true"><span>BA</span><i>ACADEMY</i><b>FORMATION · OPÉRATIONS · LANGUES</b></div>
+        <div class="academy-media">
+          <div class="academy-photo-frame"><img src="/assets/academy-live.jpg" alt="Formateur animant une session en direct devant un tableau" loading="lazy" /></div>
+          <div class="academy-sessions"><span class="academy-sessions-heading">PROCHAINES SESSIONS</span><div id="academySessionsPreview"><p class="academy-session-empty">Chargement du calendrier…</p></div><button type="button" class="academy-calendar-link" data-navigate="education">Voir les formations <span aria-hidden="true">→</span></button></div>
+        </div>
+      </section>
+
+      <section class="operations-band" aria-labelledby="operationsTitle">
+        <div class="operations-heading"><span class="section-kicker">PLATEFORME · PROCESS · PERFORMANCE</span><h2 id="operationsTitle">Infrastructure &amp; Standards Opérationnels</h2></div>
+        <div class="operations-capabilities"><span>Audio/Vidéo WebRTC Temps Réel</span><span>Paiement MonCash &amp; NatCash</span><span>Interprétation OPI/VRI</span><span>Support 24/7 Pétion-Ville</span></div>
       </section>
 
       <section class="faq-section">
@@ -415,6 +425,6 @@
   <div id="toastContainer" class="toast-container"></div>
 
   <script src="balart_3d_engine.js?v=1"></script>
-  <script src="app.js?v=7"></script>
+  <script src="app.js?v=8"></script>
 </body>
 </html>

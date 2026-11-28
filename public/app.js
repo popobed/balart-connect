@@ -1,6 +1,8 @@
 /* ---------- Home View ---------- */
 function renderHome() {
   renderLiveAgents();
+  renderExpertiseCards();
+  renderAcademySessions();
   renderPlans();
   checkSavedMinutes();
 }
@@ -12,6 +14,33 @@ function renderLiveAgents() {
 }
 function renderPlans() {
   if (!qs('#plansGrid')) return;
+}
+function renderExpertiseCards() {
+  var grid = qs('#expertiseGrid');
+  if (!grid) return;
+  grid.innerHTML = EXPERTISE_SERVICES.map(function(service){
+    return '<button type="button" class="expertise-card" data-navigate="' + service.view + '">'
+      + '<span class="expertise-photo"><img src="/assets/' + service.image + '" alt="' + esc(service.alt) + '" loading="lazy" /></span>'
+      + '<span class="expertise-card-body"><span class="expertise-category">' + esc(service.category) + '</span>'
+      + '<strong>' + esc(service.title) + '</strong><span class="expertise-description">' + esc(service.description) + '</span>'
+      + '<span class="expertise-arrow" aria-hidden="true">→</span></span></button>';
+  }).join('');
+}
+function renderAcademySessions() {
+  var preview = qs('#academySessionsPreview');
+  if (!preview) return;
+  fetch('/api/courses', {credentials:'same-origin'}).then(function(response){
+    if (!response.ok) throw new Error('Calendrier indisponible.');
+    return response.json();
+  }).then(function(courses){
+    var sessions = Array.isArray(courses) ? courses.slice(0, 2) : [];
+    preview.innerHTML = sessions.length ? sessions.map(function(course){
+      var isLive = Number(course.stream_live) === 1;
+      return '<div class="academy-session-row"><span class="academy-session-status' + (isLive ? ' is-live' : '') + '">' + (isLive ? 'EN DIRECT' : 'À VENIR') + '</span><strong>' + esc(course.title) + '</strong></div>';
+    }).join('') : '<p class="academy-session-empty">Aucune session planifiée pour le moment.</p>';
+  }).catch(function(){
+    preview.innerHTML = '<p class="academy-session-empty">Le calendrier est momentanément indisponible.</p>';
+  });
 }
 function checkSavedMinutes() {
   try {
@@ -139,6 +168,13 @@ var AGENTS = [
   { name: 'Alicia M.', role: 'Support & Conseil', price: 25, languages: ['FR', 'HT'], specialties: ['Support client'] },
   { name: 'Jean-David', role: 'Assistance Technique', price: 25, languages: ['FR', 'EN'], specialties: ['Assistance technique'] },
   { name: 'Clara B.', role: 'Service Client', price: 25, languages: ['HT', 'ES'], specialties: ['Service client'] }
+];
+
+var EXPERTISE_SERVICES = [
+  { category:'SUPPORT CLIENT & BPO', title:'Une équipe à votre écoute.', description:'Gestion d’appels entrants et sortants 24/7', image:'service-bpo.jpg', alt:'Agents de support client équipés de casques dans un bureau moderne', view:'language' },
+  { category:'INTERPRÉTATION OPI / VRI', title:'La précision du dialogue.', description:'Interprétation médicale, juridique et commerciale FR/EN/HT', image:'service-interprete.jpg', alt:'Échange professionnel en visioconférence', view:'language' },
+  { category:'TÉLÉCONSULTATION À LA MINUTE', title:'Un conseil, sans détour.', description:'Paiement instantané MonCash & NatCash sans engagement', image:'service-fintech.jpg', alt:'Client utilisant son téléphone et une carte pour un paiement mobile', view:'language' },
+  { category:'ACADÉMIES & CERTIFICATIONS', title:'Les compétences de demain.', description:'Formations en direct aux métiers de la relation client', image:'academy-live.jpg', alt:'Formateur animant un cours devant un tableau', view:'education' }
 ];
 
 var currentUser = null;
