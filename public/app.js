@@ -538,6 +538,7 @@ function bootstrap() {
   renderHome();
   refreshTopBar();
   connectCallWebSocket();
+  handleTranzakReturn();
 }
 
 /* ---------- Resume Balance ---------- */
@@ -574,6 +575,13 @@ async function initAndConfirmSandboxPayment(phone, operator, plan) {
   });
   activeTicketCode = init.ticket_code;
   activeCallSeconds = plan.minutes * 60;
+
+  if (init.mode === 'tranzak' && init.payment_url) {
+    try { sessionStorage.setItem('balart_tranzak_pending', JSON.stringify({ ticket_code:init.ticket_code, phone:phone, seconds:activeCallSeconds })); } catch (e) {}
+    window.location.assign(init.payment_url);
+    return new Promise(function(){ });
+  }
+
   var paymentSignature = init.payment_signature;
   qs('#payError').hidden = false;
   qs('#payError').className = 'resume-balance-success';
@@ -862,4 +870,38 @@ function announceCallEnded(message) {
   lastCallEndedMessage = message;
   pushAgentEvent(message);
   toast(message, 'success');
+}
+
+/* ---------- Tranzak Return Handling ---------- */
+function handleTranzakReturn() {
+  var params = new URLSearchParams(window.location.search);
+  var transactionId = params.get('transaction_id') || params.get('reference');
+  var ticketCode = params.get('reference');
+  if (!transactionId && !ticketCode) {
+    try {
+      var pending = JSON.parse(sessionStorage.getItem('balart_tranzak_pending') || 'null');
+      if (pending && pending.ticket_code) ticketCode = pending.ticket_code;
+    } catch (e) {}
+  }
+  if (!ticketCode) return;
+
+  checkTicketBalance('').catch(function(){ return null; });
+  fetch('/api/tickets/balance/' + encodeURIComponent(''), { credentials:'same-origin' }).catch(function(){ });
+
+  fetch('/api/payment/init-return', {
+    method:'POST',
+    headers:{'Content-Type':'application/json'},
+    credentials:'same-origin',
+    body:JSON.stringify({ticket_code:ticketCode, transaction_id:params.get('transaction_id') || ''})
+  }).then(function(res){ return res.ok ? res.json() : null; }).then(function(result){
+    if (result && result.confirmed && result.ticket) {
+      try { sessionStorage.removeItem('balart_tranzak_pending'); } catch (e) {}
+      closePaymentModal();
+      openCallRoom(result.ticket.ticket_code, result.ticket.remaining_seconds, false);
+      toast('Paiement Tranzak confirmé — ticket ' + result.ticket.ticket_code, 'success');
+      window.history.replaceState({}, document.title, window.location.pathname);
+    } else {
+      toast('Paiement en cours de vérification côté serveur.', 'success');
+    }
+  }).catch(function(){ toast('Impossible de vérifier le retour Tranzak.', 'danger'); });
 }

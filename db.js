@@ -117,15 +117,41 @@ CREATE TABLE IF NOT EXISTS call_tickets (
   remaining_seconds INTEGER NOT NULL DEFAULT 0,
   status TEXT NOT NULL DEFAULT 'pending',
   created_at TEXT NOT NULL DEFAULT (datetime('now')),
-  updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+  updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+  tranzak_transaction_id TEXT,
+  payment_status TEXT NOT NULL DEFAULT 'pending',
+  paid_at TEXT
+);
+
+CREATE TABLE IF NOT EXISTS processed_payment_events (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  transaction_id TEXT NOT NULL,
+  event TEXT NOT NULL,
+  processed_at TEXT NOT NULL DEFAULT (datetime('now')),
+  UNIQUE(transaction_id, event)
 );
 `;
 
 function initSchema() {
   return new Promise((resolve, reject) => {
-    db.exec(SCHEMA, (err) => {
+    db.exec(SCHEMA, async (err) => {
       if (err) return reject(err);
-      resolve();
+      try {
+        const columns = await all('PRAGMA table_info(call_tickets)');
+        const names = new Set(columns.map((column) => column.name));
+        if (!names.has('tranzak_transaction_id')) {
+          await run('ALTER TABLE call_tickets ADD COLUMN tranzak_transaction_id TEXT');
+        }
+        if (!names.has('payment_status')) {
+          await run("ALTER TABLE call_tickets ADD COLUMN payment_status TEXT NOT NULL DEFAULT 'pending'");
+        }
+        if (!names.has('paid_at')) {
+          await run('ALTER TABLE call_tickets ADD COLUMN paid_at TEXT');
+        }
+        resolve();
+      } catch (migrationError) {
+        reject(migrationError);
+      }
     });
   });
 }

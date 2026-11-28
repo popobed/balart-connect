@@ -31,6 +31,7 @@ const wss = new WebSocketServer({ server, path: '/ws' });
 // --- Middlewares globaux ---
 app.use(cors());
 app.use(compression());
+app.use('/api/payment/webhook', express.raw({ type: 'application/json', limit: '1mb' }));
 app.use(express.json());
 
 // En-têtes anti-cache stricts sur TOUTES les routes.
@@ -560,18 +561,19 @@ module.exports = { app, server, wss, start, stop, broadcast, PORT };
 
 app.post('/api/payment/init', async (req, res) => {
   try {
-    const { phone, operator, minutes, amount_htg } = req.body || {};
-    const normalizedPhone = String(phone || '').replace(/\s+/g, '');
-    const paymentOperator = String(operator || '').toLowerCase();
-    const paidMinutes = Math.floor(Number(minutes));
-    const amount = Number(amount_htg);
+    const normalizedPhone = String((req.body || {}).phone || '').replace(/\s+/g, '');
+    const paymentOperator = String((req.body || {}).operator || '').toLowerCase();
+    const requestedMinutes = Math.floor(Number((req.body || {}).minutes));
+    const plans = { 10: 250, 20: 450, 30: 650 };
     if (!normalizedPhone || !['moncash', 'natcash'].includes(paymentOperator)) {
       return res.status(400).json({ error: 'phone et operator (moncash/natcash) requis' });
     }
-    if (!Number.isFinite(paidMinutes) || paidMinutes <= 0 || !Number.isFinite(amount) || amount <= 0) {
-      return res.status(400).json({ error: 'minutes et amount_htg valides requis' });
+    if (!Object.prototype.hasOwnProperty.call(plans, requestedMinutes)) {
+      return res.status(400).json({ error: 'Forfait invalide' });
     }
 
+    const amount = plans[requestedMinutes];
+    const paidMinutes = requestedMinutes;
     const ticketCode = 'BA-' + crypto.randomBytes(12).toString('hex').toUpperCase();
     const ticket = await callTickets.createCallTicket({
       ticketCode,
@@ -581,34 +583,75 @@ app.post('/api/payment/init', async (req, res) => {
       totalSeconds: paidMinutes * 60,
     });
 
-    const live = String(process.env.PAYMENT_MODE || 'sandbox').toLowerCase() === 'live';
-    let confirmationUrl;
-    if (live) {
-      confirmationUrl = paymentOperator === 'moncash'
-        ? await moncashCreateLivePayment(ticket)
-        : await natcashCreateLivePayment(ticket);
-    } else {
-      confirmationUrl = (process.env.PUBLIC_BASE_URL || `http://localhost:${PORT}`) + '/api/payment/confirm';
+    const tranzakKey = process.env.TRANZAK_API_KEY;
+    if (tranzakKey) {
+      const baseUrl = String(process.env.TRANZAK_BASE_URL || 'https://tranzak.co').replace(/\/$/, '');
+      const referenceUrl = encodeURIComponent(ticketCode);
+      try {
+        const existing = await fetch(baseUrl + '/api/gateway/v1/payments/reference/' + referenceUrl, {
+          headers: { 'X-Api-Key': tranzakKey, 'Accept': 'application/json' },
+        });
+        if (existing.ok) {
+          const existingJson = await existing.json();
+          const existingPayment = existingJson.data;
+          if (existingPayment && existingPayment.status !== 'completed' && existingPayment.status !== 'failed') {
+            await run('UPDATE call_tickets SET tranzak_transaction_id=?, payment_status=? WHERE ticket_code=?', [existingPayment.transaction_id, existingPayment.status, ticketCode]);
+            return res.status(201).json({ ticket_code: ticket.ticket_code, status: 'pending', mode: 'tranzak', operator: paymentOperator, amount_htg: amount, minutes: paidMinutes, payment_url: existingJson.payment_url || null, sandbox_confirmation: null, tranzak_transaction_id: existingPayment.transaction_id });
+          }
+        }
+      } catch (e) {}
+
+      const createResponse = await fetch(baseUrl + '/api/gateway/v1/payments', {
+        method: 'POST',
+        headers: { 'X-Api-Key': tranzakKey, 'Content-Type': 'application/json', 'Accept': 'application/json' },
+        body: JSON.stringify({
+          amount,
+          currency: 'HTG',
+          payment_method: paymentOperator,
+          customer_name: 'Client BAL\'ART',
+          customer_phone: normalizedPhone,
+          reference: ticketCode,
+          description: 'Forfait BAL\'ART ' + paidMinutes + ' minutes',
+          metadata: { ticket_code: ticketCode, phone: normalizedPhone, minutes: paidMinutes },
+        }),
+      });
+      const createJson = await createResponse.json().catch(() => ({}));
+      if (!createResponse.ok || !createJson.success || !createJson.transaction_id || !createJson.payment_url) {
+        const message = createJson.message || createJson.error || 'Création Tranzak refusée';
+        return res.status(createResponse.status === 429 ? 429 : 502).json({ error: message });
+      }
+      await run('UPDATE call_tickets SET tranzak_transaction_id=?, payment_status=? WHERE ticket_code=?', [createJson.transaction_id, createJson.status || 'processing', ticketCode]);
+      return res.status(201).json({
+        ticket_code: ticket.ticket_code,
+        status: 'pending',
+        mode: 'tranzak',
+        operator: paymentOperator,
+        amount_htg: amount,
+        minutes: paidMinutes,
+        payment_url: createJson.payment_url,
+        tranzak_transaction_id: createJson.transaction_id,
+        sandbox_confirmation: null,
+      });
     }
 
+    const confirmationUrl = (process.env.PUBLIC_BASE_URL || 'http://localhost:' + PORT) + '/api/payment/confirm';
     const paymentSecret = process.env.PAYMENT_WEBHOOK_SECRET || JWT_SECRET;
     const paymentSignature = crypto.createHmac('sha256', paymentSecret)
       .update(ticket.ticket_code + '|' + normalizedPhone + '|' + paymentOperator + '|' + amount + '|' + paidMinutes)
       .digest('hex');
-
-    res.status(201).json({
+    return res.status(201).json({
       ticket_code: ticket.ticket_code,
       status: 'pending',
-      mode: live ? 'live' : 'sandbox',
+      mode: 'sandbox',
       operator: paymentOperator,
       amount_htg: amount,
       minutes: paidMinutes,
       payment_url: confirmationUrl,
       payment_signature: paymentSignature,
-      sandbox_confirmation: live ? null : { ticket_code: ticket.ticket_code },
+      sandbox_confirmation: { ticket_code: ticket.ticket_code },
     });
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    res.status(500).json({ error: 'Initialisation de paiement impossible' });
   }
 });
 
@@ -621,345 +664,213 @@ app.post('/api/payment/confirm', async (req, res) => {
     if (!ticket) return res.status(404).json({ error: 'Ticket introuvable' });
     if (ticket.status === 'cancelled') return res.status(409).json({ error: 'Ticket annulé' });
 
-    const providedSignature = String((req.body || {}).payment_signature || '').trim();
-    if (!providedSignature) return res.status(401).json({ error: 'payment_signature requis' });
-
-    const paymentSecret = process.env.PAYMENT_WEBHOOK_SECRET || JWT_SECRET;
-    const expectedSignature = crypto.createHmac('sha256', paymentSecret)
-      .update(ticket.ticket_code + '|' + ticket.client_phone + '|' + ticket.operator + '|' + ticket.amount_htg + '|' + Math.floor(ticket.total_seconds / 60))
-      .digest('hex');
-    if (!/^[a-f0-9]{64}$/i.test(providedSignature)) return res.status(403).json({ error: 'Signature de paiement invalide' });
-    if (!crypto.timingSafeEqual(Buffer.from(providedSignature, 'hex'), Buffer.from(expectedSignature, 'hex'))) {
-      return res.status(403).json({ error: 'Signature de paiement invalide' });
+    let serverConfirmed = false;
+    if (ticket.tranzak_transaction_id && process.env.TRANZAK_API_KEY) {
+      const baseUrl = String(process.env.TRANZAK_BASE_URL || 'https://tranzak.co').replace(/\/$/, '');
+      const verifyResponse = await fetch(baseUrl + '/api/gateway/v1/payments/' + encodeURIComponent(ticket.tranzak_transaction_id) + '/verify', {
+        method: 'POST',
+        headers: { 'X-Api-Key': process.env.TRANZAK_API_KEY, 'Accept': 'application/json' },
+      });
+      const verified = await verifyResponse.json().catch(() => ({}));
+      serverConfirmed = verifyResponse.ok && verified.success && verified.data && verified.data.status === 'completed';
+    } else {
+      const providedSignature = String((req.body || {}).payment_signature || '').trim();
+      if (!providedSignature) return res.status(401).json({ error: 'payment_signature requis' });
+      const paymentSecret = process.env.PAYMENT_WEBHOOK_SECRET || JWT_SECRET;
+      const expectedSignature = crypto.createHmac('sha256', paymentSecret)
+        .update(ticket.ticket_code + '|' + ticket.client_phone + '|' + ticket.operator + '|' + ticket.amount_htg + '|' + Math.floor(ticket.total_seconds / 60))
+        .digest('hex');
+      serverConfirmed = /^[a-f0-9]{64}$/i.test(providedSignature)
+        && crypto.timingSafeEqual(Buffer.from(providedSignature, 'hex'), Buffer.from(expectedSignature, 'hex'));
     }
+
+    if (!serverConfirmed) return res.status(202).json({ confirmed: false, ticket });
 
     let callId = null;
     if (ticket.status !== 'paid' && ticket.status !== 'active' && ticket.status !== 'completed') {
       await callTickets.run(
-        `UPDATE call_tickets
-         SET status = 'paid', remaining_seconds = total_seconds, updated_at = datetime('now')
-         WHERE ticket_code = ?`,
+        `UPDATE call_tickets SET status='paid', remaining_seconds=total_seconds, payment_status='completed', paid_at=datetime('now'), updated_at=datetime('now') WHERE ticket_code=?`,
         [ticketCode]
       );
-
       const callResult = await callTickets.run(
-        `INSERT INTO language_calls (user_handle, target_language, level, status)
-         VALUES (?, 'fr', ?, 'pending')`,
+        `INSERT INTO language_calls (user_handle, target_language, level, status) VALUES (?, 'fr', ?, 'pending')`,
         ['guest_' + String(ticket.client_phone).slice(-8), `${ticket.operator} · ${Math.floor(ticket.total_seconds / 60)} min`]
       );
       callId = callResult.id;
-
-      broadcast({
-        type: 'language:call_incoming',
-        callId,
-        ticketCode,
-        userHandle: 'guest_' + String(ticket.client_phone).slice(-8),
-        targetLanguage: 'fr',
-        level: `${ticket.operator} · ${Math.floor(ticket.total_seconds / 60)} min`,
-        ts: Date.now(),
-      });
+      broadcast({ type: 'language:call_incoming', callId, ticketCode, userHandle: 'guest_' + String(ticket.client_phone).slice(-8), ts: Date.now() });
       broadcast({ type: 'agent:ring', ticketCode, ts: Date.now() });
     }
 
     const confirmed = await callTickets.get('SELECT * FROM call_tickets WHERE ticket_code = ?', [ticketCode]);
     res.json({ confirmed: true, ticket: confirmed, call_id: callId });
   } catch (err) {
-    res.status(500).json({ error: err.message });
-  }
-});
-
-app.get('/api/tickets/balance/:phone', async (req, res) => {
-  try {
-    const phone = String(req.params.phone || '').replace(/\s+/g, '');
-    if (!phone) return res.status(400).json({ error: 'Numéro requis' });
-    const ticket = await callTickets.getPhoneBalance(phone);
-    if (!ticket) {
-      return res.json({ phone, remaining_seconds: 0, remaining_minutes: 0, ticket_code: null });
-    }
-    res.json({
-      phone,
-      ticket_code: ticket.ticket_code,
-      status: ticket.status,
-      remaining_seconds: ticket.remaining_seconds,
-      remaining_minutes: Math.ceil(ticket.remaining_seconds / 60),
-      operator: ticket.operator,
-    });
-  } catch (err) {
-    res.status(500).json({ error: err.message });
-  }
-});
-
-// ===========================================================================
-// API — ADMIN : STATISTIQUES FINANCIÈRES (SuperAdmin, Teacher)
-// ===========================================================================
-app.get('/api/admin/finance-stats', async (req, res) => {
-  try {
-    if (!req.user || !['superadmin', 'teacher'].includes(req.user.role)) {
-      return res.status(403).json({ error: 'Accès refusé' });
-    }
-
-    const revenueRows = await all(`
-      SELECT operator, COALESCE(SUM(amount_htg), 0) AS revenue_htg
-      FROM call_tickets
-      WHERE status IN ('paid', 'active', 'completed')
-      GROUP BY operator
-    `);
-    const totals = await get(`
-      SELECT
-        COALESCE(SUM(total_seconds), 0) AS total_seconds,
-        COALESCE(SUM(total_seconds - remaining_seconds), 0) AS consumed_seconds,
-        COALESCE(SUM(remaining_seconds), 0) AS reserve_seconds,
-        COUNT(*) AS ticket_count
-      FROM call_tickets
-    `);
-    const recentTickets = await all(`
-      SELECT ticket_code, client_phone, operator, amount_htg, total_seconds,
-             remaining_seconds, status, created_at, updated_at
-      FROM call_tickets
-      ORDER BY id DESC
-      LIMIT 12
-    `);
-    const calls = await all(`
-      SELECT status, COUNT(*) AS count
-      FROM language_calls
-      GROUP BY status
-    `);
-    const advisors = await all(`
-      SELECT handle, role, moncash_balance
-      FROM users
-      WHERE role IN ('superadmin', 'teacher')
-      ORDER BY handle ASC
-    `);
-
-    const revenues = { moncash: 0, natcash: 0 };
-    revenueRows.forEach((row) => {
-      if (row.operator === 'moncash') revenues.moncash = Number(row.revenue_htg) || 0;
-      if (row.operator === 'natcash') revenues.natcash = Number(row.revenue_htg) || 0;
-    });
-
-    const callStatus = {};
-    calls.forEach((row) => { callStatus[row.status] = Number(row.count) || 0; });
-    const totalSeconds = Number(totals.total_seconds) || 0;
-    const consumedSeconds = Math.max(0, Number(totals.consumed_seconds) || 0);
-    const reserveSeconds = Math.max(0, Number(totals.reserve_seconds) || 0);
-
-    res.json({
-      revenue: { moncash_htg: revenues.moncash, natcash_htg: revenues.natcash, total_htg: revenues.moncash + revenues.natcash },
-      minutes: {
-        sold: Math.ceil(totalSeconds / 60),
-        consumed: Math.floor(consumedSeconds / 60),
-        reserve: Math.ceil(reserveSeconds / 60),
-        ticket_count: Number(totals.ticket_count) || 0,
-      },
-      replay_rate: totalSeconds > 0 ? Number((reserveSeconds / totalSeconds * 100).toFixed(2)) : 0,
-      recent_tickets: recentTickets,
-      call_status: callStatus,
-      advisors,
-      updated_at: new Date().toISOString(),
-    });
-  } catch (err) {
-    res.status(500).json({ error: err.message });
-  }
-});
-
-// Charge automatiquement un fichier .env local s’il existe, sans ajouter de dépendance npm.
-function loadLocalEnv() {
-  const envPath = path.join(__dirname, '.env');
-  if (!fs.existsSync(envPath)) return;
-  const lines = fs.readFileSync(envPath, 'utf8').split(/\r?\n/);
-  for (const line of lines) {
-    const trimmed = line.trim();
-    if (!trimmed || trimmed.startsWith('#')) continue;
-    const separator = trimmed.indexOf('=');
-    if (separator <= 0) continue;
-    const key = trimmed.slice(0, separator).trim();
-    const value = trimmed.slice(separator + 1).trim();
-    if (!process.env[key]) process.env[key] = value;
-  }
-}
-loadLocalEnv();
-
-async function moncashCreateLivePayment(ticket) {
-  const clientId = process.env.MONCASH_CLIENT_ID;
-  const clientSecret = process.env.MONCASH_CLIENT_SECRET;
-  if (!clientId || !clientSecret) throw new Error('MONCASH_CLIENT_ID/MONCASH_CLIENT_SECRET requis en mode live');
-
-  const oauthUrl = process.env.MONCASH_OAUTH_URL;
-  const oauthResponse = await fetch(oauthUrl, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/x-www-form-urlencoded', 'Accept': 'application/json' },
-    body: new URLSearchParams({ grant_type: 'client_credentials', scope: 'read write' }).toString(),
-  });
-  if (!oauthResponse.ok) throw new Error('OAuth2 MonCash Business refusé');
-  const oauth = await oauthResponse.json();
-
-  const paymentResponse = await fetch(process.env.MONCASH_PAYMENT_URL, {
-    method: 'POST',
-    headers: { 'Authorization': 'Bearer ' + oauth.access_token, 'Content-Type': 'application/json', 'Accept': 'application/json' },
-    body: JSON.stringify({
-      amount: ticket.amount_htg,
-      orderId: ticket.ticket_code,
-      businessNumber: ticket.client_phone,
-      returnUrl: (process.env.PUBLIC_BASE_URL || 'http://localhost:5000') + '/api/payment/confirm',
-      cancelUrl: (process.env.PUBLIC_BASE_URL || 'http://localhost:5000') + '/?payment=cancelled',
-    }),
-  });
-  if (!paymentResponse.ok) throw new Error('Création PaymentCreator MonCash refusée');
-  const payment = await paymentResponse.json();
-  return payment.payment_url || payment.redirectUrl || payment.url || null;
-}
-
-async function natcashCreateLivePayment(ticket) {
-  const merchantId = process.env.NATCASH_MERCHANT_ID;
-  const apiKey = process.env.NATCASH_API_KEY;
-  const paymentUrl = process.env.NATCASH_PAYMENT_URL;
-  if (!merchantId || !apiKey || !paymentUrl) throw new Error('Configuration NatCash live incomplète');
-  const response = await fetch(paymentUrl, {
-    method: 'POST',
-    headers: { 'Authorization': 'Bearer ' + apiKey, 'Content-Type': 'application/json', 'Accept': 'application/json' },
-    body: JSON.stringify({ merchant_id: merchantId, ticket_code: ticket.ticket_code, amount_htg: ticket.amount_htg, phone: ticket.client_phone, webhook_url: process.env.NATCASH_WEBHOOK_URL || '' }),
-  });
-  if (!response.ok) throw new Error('Création passerelle NatCash refusée');
-  const payment = await response.json();
-  return payment.payment_url || payment.redirectUrl || payment.url || null;
-}
-
-// Webhook NatCash (sandbox)
-app.post('/api/payment/webhook/natcash', async (req, res) => {
-  try {
-    const { ticket_code, status, message } = req.body || {};
-    if (!ticket_code || !status) return res.status(400).json({ error: 'ticket_code et status requis' });
-
-    const ticket = await callTickets.get('SELECT * FROM call_tickets WHERE ticket_code = ?', [ticket_code]);
-    if (!ticket) return res.status(404).json({ error: 'Ticket introuvable' });
-
-    let newStatus = status;
-    if (status === 'payed') newStatus = 'paid';
-    if (status === 'cancelled') newStatus = 'cancelled';
-
-    await callTickets.run(
-      `UPDATE call_tickets
-       SET status = ?, updated_at = datetime('now')
-       WHERE ticket_code = ?`,
-      [newStatus, ticket_code]
-    );
-
-    if (newStatus === 'paid') {
-      const callResult = await callTickets.run(
-        `INSERT INTO language_calls (user_handle, target_language, level, status)
-         VALUES (?, 'fr', ?, 'pending')`,
-        ['guest_' + String(ticket.client_phone).slice(-8), `${ticket.operator} · ${Math.floor(ticket.total_seconds / 60)} min`]
-      );
-      const callId = callResult.id;
-
-      broadcast({
-        type: 'language:call_incoming',
-        callId,
-        ticketCode: ticket_code,
-        userHandle: 'guest_' + String(ticket.client_phone).slice(-8),
-        targetLanguage: 'fr',
-        level: `${ticket.operator} · ${Math.floor(ticket.total_seconds / 60)} min`,
-        ts: Date.now(),
-      });
-    }
-
-    res.json({ received: true, ticket_code, status, message });
-  } catch (err) {
-    res.status(500).json({ error: err.message });
-  }
-});
-
-// Webhook MonCash (sandbox)
-app.post('/api/payment/webhook/moncash', async (req, res) => {
-  try {
-    const { ticket_code, status, message } = req.body || {};
-    if (!ticket_code || !status) return res.status(400).json({ error: 'ticket_code et status requis' });
-
-    const ticket = await callTickets.get('SELECT * FROM call_tickets WHERE ticket_code = ?', [ticket_code]);
-    if (!ticket) return res.status(404).json({ error: 'Ticket introuvable' });
-
-    let newStatus = status;
-    if (status === 'payed') newStatus = 'paid';
-    if (status === 'cancelled') newStatus = 'cancelled';
-
-    await callTickets.run(
-      `UPDATE call_tickets
-       SET status = ?, updated_at = datetime('now')
-       WHERE ticket_code = ?`,
-      [newStatus, ticket_code]
-    );
-
-    if (newStatus === 'paid') {
-      const callResult = await callTickets.run(
-        `INSERT INTO language_calls (user_handle, target_language, level, status)
-         VALUES (?, 'fr', ?, 'pending')`,
-        ['guest_' + String(ticket.client_phone).slice(-8), `${ticket.operator} · ${Math.floor(ticket.total_seconds / 60)} min`]
-      );
-      const callId = callResult.id;
-
-      broadcast({
-        type: 'language:call_incoming',
-        callId,
-        ticketCode: ticket_code,
-        userHandle: 'guest_' + String(ticket.client_phone).slice(-8),
-        targetLanguage: 'fr',
-        level: `${ticket.operator} · ${Math.floor(ticket.total_seconds / 60)} min`,
-        ts: Date.now(),
-      });
-    }
-
-    res.json({ received: true, ticket_code, status, message });
-  } catch (err) {
-    res.status(500).json({ error: err.message });
+    res.status(500).json({ error: 'Confirmation impossible' });
   }
 });
 
 app.post('/api/payment/webhook', async (req, res) => {
   try {
-    const body = req.body || {};
-    const ticketCode = String(body.ticket_code || body.orderId || body.order_id || body.reference || '').trim();
-    if (!ticketCode) return res.status(400).json({ error: 'ticket_code requis' });
+    const rawBody = Buffer.isBuffer(req.body) ? req.body : Buffer.from(JSON.stringify(req.body || {}));
+    const secret = process.env.TRANZAK_WEBHOOK_SECRET;
+    const signature = String(req.headers['x-tranzak-signature'] || '').toLowerCase();
+    if (!secret) return res.status(503).json({ error: 'Webhook Tranzak non configuré' });
+    const expected = crypto.createHmac('sha256', secret).update(rawBody).digest('hex');
+    if (!/^\/?[a-f0-9]{64}$/.test(signature) || !crypto.timingSafeEqual(Buffer.from(expected), Buffer.from(signature))) {
+      return res.status(403).json({ error: 'Signature Tranzak invalide' });
+    }
 
-    const ticket = await callTickets.get('SELECT * FROM call_tickets WHERE ticket_code = ?', [ticketCode]);
+    const body = JSON.parse(rawBody.toString('utf8'));
+    const event = String(body.event || req.headers['x-tranzak-event'] || '').trim();
+    const data = body.data || {};
+    const transactionId = String(data.transaction_id || '').trim();
+    const ticketCode = String(data.reference || '').trim();
+    if (!transactionId || !ticketCode) return res.status(400).json({ error: 'Événement Tranzak incomplet' });
+
+    const ticket = await callTickets.get('SELECT * FROM call_tickets WHERE ticket_code=?', [ticketCode]);
     if (!ticket) return res.status(404).json({ error: 'Ticket introuvable' });
 
-    const statusText = String(body.status || body.payment_status || body.state || '').toLowerCase();
-    const paid = body.paid === true || body.confirmed === true || statusText.includes('paid') || statusText.includes('success') || statusText.includes('confirmed');
-    const cancelled = statusText.includes('cancel') || statusText.includes('fail') || statusText.includes('expired');
-
-    if (cancelled) {
-      await callTickets.run("UPDATE call_tickets SET status='cancelled', updated_at=datetime('now') WHERE ticket_code=?", [ticketCode]);
-      return res.json({ received: true, confirmed: false, ticket_code: ticketCode, status: 'cancelled' });
+    const eventKey = event || 'payment.event';
+    let inserted;
+    try {
+      inserted = await run('INSERT INTO processed_payment_events (transaction_id, event) VALUES (?, ?)', [transactionId, eventKey]);
+    } catch (error) {
+      if (String(error.message).includes('UNIQUE')) return res.status(200).json({ received: true, duplicate: true });
+      throw error;
     }
-    if (!paid) return res.status(202).json({ received: true, confirmed: false, ticket_code: ticketCode, status: 'pending' });
 
-    await callTickets.run("UPDATE call_tickets SET status='paid', remaining_seconds=total_seconds, updated_at=datetime('now') WHERE ticket_code=?", [ticketCode]);
-    const callResult = await callTickets.run(
-      `INSERT INTO language_calls (user_handle, target_language, level, status)
-       VALUES (?, 'fr', ?, 'pending')`,
-      ['guest_' + String(ticket.client_phone).slice(-8), `${ticket.operator} · ${Math.floor(ticket.total_seconds / 60)} min`]
-    );
-    broadcast({ type: 'language:call_incoming', callId: callResult.id, ticketCode, userHandle: 'guest_' + String(ticket.client_phone).slice(-8), ts: Date.now() });
-    res.json({ received: true, confirmed: true, ticket_code: ticketCode, status: 'paid' });
-  } catch (err) {
-    res.status(500).json({ error: err.message });
+    if (event === 'payment.failed' || data.status === 'failed') {
+      await run("UPDATE call_tickets SET status='cancelled', payment_status='failed', updated_at=datetime('now') WHERE ticket_code=?", [ticketCode]);
+      return res.status(200).json({ received: true, status: 'failed' });
+    }
+
+    if (event !== 'payment.success' && data.status !== 'completed') {
+      return res.status(200).json({ received: true, status: 'pending' });
+    }
+
+    if (String(data.reference || '') !== ticketCode) return res.status(403).json({ error: 'Référence Tranzak incompatible' });
+    if (Number(data.amount) !== Number(ticket.amount_htg) || String(data.currency).toUpperCase() !== 'HTG') {
+      return res.status(403).json({ error: 'Montant ou devise incompatible' });
+    }
+
+    if (ticket.status !== 'paid' && ticket.status !== 'active' && ticket.status !== 'completed') {
+      await run(
+        `UPDATE call_tickets SET status='paid', remaining_seconds=total_seconds, tranzak_transaction_id=?, payment_status='completed', paid_at=datetime('now'), updated_at=datetime('now') WHERE ticket_code=?`,
+        [transactionId, ticketCode]
+      );
+      const callResult = await run(
+        `INSERT INTO language_calls (user_handle, target_language, level, status) VALUES (?, 'fr', ?, 'pending')`,
+        ['guest_' + String(ticket.client_phone).slice(-8), `${ticket.operator} · ${Math.floor(ticket.total_seconds / 60)} min`]
+      );
+      broadcast({ type: 'language:call_incoming', callId: callResult.id, ticketCode, ts: Date.now() });
+      broadcast({ type: 'agent:ring', ticketCode, ts: Date.now() });
+    }
+    return res.status(200).json({ received: true, confirmed: true, ticket_code: ticketCode });
+  } catch (error) {
+    res.status(500).json({ error: 'Webhook Tranzak impossible' });
+  }
+});
+
+app.post('/api/payment/init-return', async (req, res) => {
+  try {
+    const ticketCode = String((req.body || {}).ticket_code || '').trim();
+    if (!ticketCode) return res.status(400).json({ error: 'ticket_code requis' });
+    const ticket = await callTickets.get('SELECT * FROM call_tickets WHERE ticket_code=?', [ticketCode]);
+    if (!ticket) return res.status(404).json({ error: 'Ticket introuvable' });
+    if (!ticket.tranzak_transaction_id || !process.env.TRANZAK_API_KEY) {
+      return res.status(202).json({ confirmed: false, ticket });
+    }
+    const baseUrl = String(process.env.TRANZAK_BASE_URL || 'https://tranzak.co').replace(/\/$/, '');
+    const verifyResponse = await fetch(baseUrl + '/api/gateway/v1/payments/' + encodeURIComponent(ticket.tranzak_transaction_id) + '/verify', {
+      method: 'POST',
+      headers: { 'X-Api-Key': process.env.TRANZAK_API_KEY, 'Accept': 'application/json' },
+    });
+    const verified = await verifyResponse.json().catch(() => ({}));
+    if (!verifyResponse.ok || !verified.success || !verified.data || verified.data.status !== 'completed') {
+      return res.status(202).json({ confirmed: false, ticket });
+    }
+    if (ticket.status !== 'paid' && ticket.status !== 'active' && ticket.status !== 'completed') {
+      await run("UPDATE call_tickets SET status='paid', remaining_seconds=total_seconds, payment_status='completed', paid_at=datetime('now'), updated_at=datetime('now') WHERE ticket_code=?", [ticketCode]);
+      await run("INSERT INTO language_calls (user_handle, target_language, level, status) VALUES (?, 'fr', ?, 'pending')", ['guest_' + String(ticket.client_phone).slice(-8), `${ticket.operator} · ${Math.floor(ticket.total_seconds / 60)} min`]);
+    }
+    const confirmed = await callTickets.get('SELECT * FROM call_tickets WHERE ticket_code=?', [ticketCode]);
+    return res.json({ confirmed: true, ticket: confirmed });
+  } catch (error) {
+    res.status(500).json({ error: 'Vérification du retour impossible' });
   }
 });
 
 // ===========================================================================
-// API — RTC CONFIG (STUN/TURN)
-// ===========================================================================
-app.get('/api/rtc-config', (req, res) => {
-  const iceServers = [
-    { urls: 'stun:stun.l.google.com:19302' },
-    { urls: 'stun:stun1.l.google.com:19302' },
-  ];
-  if (process.env.TURN_URL) {
-    iceServers.push({
-      urls: process.env.TURN_URL,
-      username: process.env.TURN_USERNAME || undefined,
-      credential: process.env.TURN_CREDENTIAL || undefined,
+// API — TICKETS, RETOUR PAIEMENT & FINANCE
+// ==========================================================================
+app.get('/api/tickets/balance/:phone', async (req, res) => {
+  try {
+    const phone = String(req.params.phone || '').replace(/\s+/g, '');
+    if (!phone) return res.status(400).json({ error: 'phone requis' });
+    const ticket = await callTickets.getPhoneBalance(phone);
+    if (!ticket) return res.json({ remaining_seconds: 0, remaining_minutes: 0, ticket_code: null });
+    const remainingSeconds = Math.max(0, Number(ticket.remaining_seconds) || 0);
+    res.json({
+      ticket_code: ticket.ticket_code,
+      remaining_seconds: remainingSeconds,
+      remaining_minutes: Math.ceil(remainingSeconds / 60),
+      status: ticket.status,
+      amount_htg: ticket.amount_htg,
     });
+  } catch (err) {
+    res.status(500).json({ error: 'Solde indisponible' });
   }
-  res.json({ iceServers });
+});
+
+app.get('/api/admin/finance-stats', requireRole('teacher'), async (req, res) => {
+  try {
+    const moncashRow = await get(
+      "SELECT COALESCE(SUM(amount_htg), 0) AS total FROM call_tickets WHERE operator='moncash' AND status IN ('paid','active','completed')",
+    );
+    const natcashRow = await get(
+      "SELECT COALESCE(SUM(amount_htg), 0) AS total FROM call_tickets WHERE operator='natcash' AND status IN ('paid','active','completed')",
+    );
+    const reserveRow = await get(
+      "SELECT COALESCE(SUM(remaining_seconds), 0) AS seconds FROM call_tickets WHERE remaining_seconds > 0",
+    );
+    const replayRow = await get('SELECT COUNT(*) AS count FROM processed_payment_events');
+    const recentTickets = await all(
+      'SELECT ticket_code, operator, amount_htg, status, payment_status, updated_at FROM call_tickets ORDER BY updated_at DESC, id DESC LIMIT 20',
+    );
+    res.json({
+      revenue: {
+        moncash_htg: Number(moncashRow.total) || 0,
+        natcash_htg: Number(natcashRow.total) || 0,
+      },
+      minutes: { reserve: Math.floor((Number(reserveRow.seconds) || 0) / 60) },
+      replay_rate: Number(replayRow.count) || 0,
+      recent_tickets: recentTickets,
+      updated_at: new Date().toISOString(),
+    });
+  } catch (err) {
+    res.status(500).json({ error: 'Statistiques financières indisponibles' });
+  }
+});
+
+app.get('/api/rtc-config', (req, res) => {
+  res.json({
+    iceServers: [
+      { urls: 'stun:stun.l.google.com:19302' },
+      { urls: 'stun:stun1.l.google.com:19302' },
+    ],
+  });
+});
+
+app.post('/api/payment/return', async (req, res) => {
+  try {
+    const ticketCode = String((req.body || {}).ticket_code || '').trim();
+    if (!ticketCode) return res.status(400).json({ error: 'ticket_code requis' });
+    const ticket = await callTickets.get('SELECT * FROM call_tickets WHERE ticket_code=?', [ticketCode]);
+    if (!ticket) return res.status(404).json({ error: 'Ticket introuvable' });
+    if (ticket.status === 'paid' || ticket.status === 'active' || ticket.status === 'completed') {
+      return res.json({ confirmed: true, ticket });
+    }
+    res.json({ confirmed: false, ticket });
+  } catch (err) {
+    res.status(500).json({ error: 'Retour de paiement impossible' });
+  }
 });
