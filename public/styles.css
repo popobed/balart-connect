@@ -372,6 +372,80 @@ footer {
   color: var(--muted);
 }
 
+/* ===== Palier 1 — boutons Fintech verrouillés ===== */
+.btn-call-primary,
+button.primary#payLaunchBtn,
+button.primary#agentLoginBtn,
+button.primary#authSubmitBtn {
+  background: #10B981;
+  color: #FFFFFF;
+  border: 1px solid #10B981;
+  border-radius: 10px;
+  font-weight: 800;
+  box-shadow: 0 10px 24px rgba(16, 185, 129, 0.20);
+}
+.hero-sub-btn,
+.plan-card .btn-call-primary,
+button.hero-sub-btn,
+button.secondary {
+  background: #FFFFFF;
+  color: #0F172A;
+  border: 1px solid #CBD5E1;
+  border-radius: 10px;
+  box-shadow: none;
+}
+.plan-card .btn-call-primary {
+  background: #FFFFFF;
+  color: #0F172A;
+  border: 1px solid #CBD5E1;
+  box-shadow: none;
+}
+.live-agent-call {
+  background: #ECFDF5;
+  color: #047857;
+  border: 1px solid #A7F3D0;
+  border-radius: 999px;
+  font-weight: 800;
+}
+.live-agent-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.live-agent-avatar {
+  width: 38px;
+  height: 38px;
+  min-width: 38px;
+  border-radius: 50%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: #E0F2FE;
+  color: #0369A1;
+  font-weight: 800;
+  border: 1px solid #BAE6FD;
+}
+.live-agent-info { min-width: 120px; }
+.live-agent-status { margin-left: auto; }
+.live-agent-price { white-space: nowrap; }
+.hero-availability-strip .status-dot { width: 8px; height: 8px; }
+.hero-availability-strip span:nth-child(2)::before {
+  content: '';
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #F59E0B;
+  box-shadow: 0 0 0 3px rgba(245, 158, 11, 0.12);
+}
+.hero-availability-strip span:nth-child(3)::before {
+  content: '';
+  width: 14px;
+  height: 14px;
+  border: 2px solid #10B981;
+  border-radius: 4px;
+  box-sizing: border-box;
+}
+
 /* ==========================================================================
    END OF STYLES
    ========================================================================== */

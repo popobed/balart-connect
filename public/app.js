@@ -34,8 +34,7 @@ var state = {
 };
 
 var NAV_ITEMS = [
-  { id: 'home', label: 'Accueil', view: 'home' },
-  { id: 'agent', label: 'Espace Agent', view: 'agent' }
+  { id: 'home', label: 'Accueil', view: 'home' }
 ];
 
 var PLANS = [
