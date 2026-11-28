@@ -52,7 +52,7 @@ async function openWs() {
   const secret = envValue('TRANZAK_WEBHOOK_SECRET');
   if (!secret) throw new Error('TRANZAK_WEBHOOK_SECRET absent');
 
-  const phone = '+50998' + String(Date.now()).slice(-6);
+  const phone = '+5093' + String(Date.now()).slice(-7);
   const ticketCode = 'AUD-' + crypto.randomBytes(8).toString('hex').toUpperCase();
   await db.createCallTicket({ ticketCode, clientPhone: phone, operator: 'moncash', amountHtg: 250, totalSeconds: 600 });
 

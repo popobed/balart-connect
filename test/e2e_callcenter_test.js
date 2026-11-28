@@ -56,7 +56,7 @@ async function main() {
   console.log(' E2E CALL CENTER — PAIEMENT, WEBSOCKET, WebRTC, RESERVE');
   console.log('============================================================');
 
-  const phone = '+50998' + String(Date.now()).slice(-6);
+  const phone = '+5093' + String(Date.now()).slice(-7);
 
   const init = await request('POST', '/api/payment/init', {
     phone,

@@ -1,37 +1,62 @@
 'use strict';
 
-/**
- * BAL'ART PRODUCTION V2 — Database Engine
- * SQLite3 en mode WAL (Write-Ahead Logging) pour concurrence lecture/écriture.
- */
+require('dotenv').config();
 
+/**
+ * BAL'ART Production V2 — moteur hybride SQLite local / Turso LibSQL.
+ */
 const path = require('path');
-const sqlite3 = require('sqlite3').verbose();
 const bcrypt = require('bcryptjs');
 
+const TURSO_DATABASE_URL = String(process.env.TURSO_DATABASE_URL || '').trim();
+const TURSO_AUTH_TOKEN = String(process.env.TURSO_AUTH_TOKEN || '').trim();
+const useTurso = !!TURSO_DATABASE_URL;
 const DB_PATH = process.env.DB_PATH
   ? path.resolve(process.env.DB_PATH)
   : path.join(__dirname, 'balart.db');
 
-const db = new sqlite3.Database(DB_PATH, (err) => {
-  if (err) {
-    console.error('[DB] Échec de connexion SQLite:', err.message);
-    process.exit(1);
+let sqliteDb = null;
+let libsqlClient = null;
+
+if (useTurso) {
+  const { createClient } = require('@libsql/client');
+  libsqlClient = createClient({ url: TURSO_DATABASE_URL, authToken: TURSO_AUTH_TOKEN || undefined });
+  console.log('[DB] Mode Turso LibSQL activé');
+} else {
+  const sqlite3 = require('sqlite3').verbose();
+  sqliteDb = new sqlite3.Database(DB_PATH, (err) => {
+    if (err) {
+      console.error('[DB] Échec de connexion SQLite:', err.message);
+      process.exit(1);
+    }
+  });
+  sqliteDb.serialize(() => {
+    sqliteDb.run('PRAGMA journal_mode = WAL;');
+    sqliteDb.run('PRAGMA synchronous = NORMAL;');
+    sqliteDb.run('PRAGMA foreign_keys = ON;');
+  });
+  console.log('[DB] Mode SQLite local activé:', DB_PATH);
+}
+
+// Export db-compatible pour les suites historiques (callback get/run/all).
+const db = {
+  get(sql, params, callback) {
+    if (typeof params === 'function') { callback = params; params = []; }
+    get(sql, params).then(row => callback(null, row)).catch(callback);
+  },
+  run(sql, params, callback) {
+    if (typeof params === 'function') { callback = params; params = []; }
+    run(sql, params).then(result => callback.call({ lastID: result.id, changes: result.changes }, null)).catch(callback);
+  },
+  all(sql, params, callback) {
+    if (typeof params === 'function') { callback = params; params = []; }
+    all(sql, params).then(rows => callback(null, rows)).catch(callback);
+  },
+  exec(sql, callback) {
+    initSchema().then(() => callback && callback(null)).catch(err => callback && callback(err));
   }
-});
+};
 
-// --- Configuration WAL (Write-Ahead Logging) ---
-db.serialize(() => {
-  db.run('PRAGMA journal_mode = WAL;');
-  db.run('PRAGMA synchronous = NORMAL;');
-  db.run('PRAGMA foreign_keys = ON;');
-});
-
-/**
- * Schéma idempotent : tables créées uniquement si absentes.
- * Tables : users, courses, course_enrollments, language_calls,
- *          food_products, delivery_requests, system_sections.
- */
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS users (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -43,18 +68,16 @@ CREATE TABLE IF NOT EXISTS users (
   moncash_balance REAL NOT NULL DEFAULT 0,
   created_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
-
 CREATE TABLE IF NOT EXISTS courses (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   title TEXT NOT NULL,
   description TEXT,
-  tier TEXT NOT NULL DEFAULT 'free', -- 'free' | 'premium'
+  tier TEXT NOT NULL DEFAULT 'free',
   instructor_handle TEXT,
   price REAL NOT NULL DEFAULT 0,
   stream_live INTEGER NOT NULL DEFAULT 0,
   created_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
-
 CREATE TABLE IF NOT EXISTS course_enrollments (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   course_id INTEGER NOT NULL,
@@ -63,17 +86,15 @@ CREATE TABLE IF NOT EXISTS course_enrollments (
   enrolled_at TEXT NOT NULL DEFAULT (datetime('now')),
   FOREIGN KEY (course_id) REFERENCES courses(id)
 );
-
 CREATE TABLE IF NOT EXISTS language_calls (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   user_handle TEXT NOT NULL,
   target_language TEXT NOT NULL,
   level TEXT,
-  status TEXT NOT NULL DEFAULT 'pending', -- 'pending' | 'active' | 'completed' | 'cancelled'
+  status TEXT NOT NULL DEFAULT 'pending',
   agent_handle TEXT,
   created_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
-
 CREATE TABLE IF NOT EXISTS food_products (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   seller_handle TEXT NOT NULL,
@@ -85,7 +106,6 @@ CREATE TABLE IF NOT EXISTS food_products (
   image_emoji TEXT DEFAULT '🍽️',
   created_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
-
 CREATE TABLE IF NOT EXISTS delivery_requests (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   sender_handle TEXT NOT NULL,
@@ -96,7 +116,6 @@ CREATE TABLE IF NOT EXISTS delivery_requests (
   status TEXT NOT NULL DEFAULT 'requested',
   created_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
-
 CREATE TABLE IF NOT EXISTS system_sections (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   key TEXT UNIQUE NOT NULL,
@@ -106,7 +125,6 @@ CREATE TABLE IF NOT EXISTS system_sections (
   created_by TEXT,
   created_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
-
 CREATE TABLE IF NOT EXISTS call_tickets (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   ticket_code TEXT UNIQUE NOT NULL,
@@ -122,7 +140,6 @@ CREATE TABLE IF NOT EXISTS call_tickets (
   payment_status TEXT NOT NULL DEFAULT 'pending',
   paid_at TEXT
 );
-
 CREATE TABLE IF NOT EXISTS processed_payment_events (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   transaction_id TEXT NOT NULL,
@@ -132,64 +149,50 @@ CREATE TABLE IF NOT EXISTS processed_payment_events (
 );
 `;
 
-function initSchema() {
-  return new Promise((resolve, reject) => {
-    db.exec(SCHEMA, async (err) => {
-      if (err) return reject(err);
-      try {
-        const columns = await all('PRAGMA table_info(call_tickets)');
-        const names = new Set(columns.map((column) => column.name));
-        if (!names.has('tranzak_transaction_id')) {
-          await run('ALTER TABLE call_tickets ADD COLUMN tranzak_transaction_id TEXT');
-        }
-        if (!names.has('payment_status')) {
-          await run("ALTER TABLE call_tickets ADD COLUMN payment_status TEXT NOT NULL DEFAULT 'pending'");
-        }
-        if (!names.has('paid_at')) {
-          await run('ALTER TABLE call_tickets ADD COLUMN paid_at TEXT');
-        }
-        resolve();
-      } catch (migrationError) {
-        reject(migrationError);
-      }
-    });
-  });
+async function initSchema() {
+  if (useTurso) {
+    for (const statement of SCHEMA.split(';').map(s => s.trim()).filter(Boolean)) {
+      await libsqlClient.execute(statement);
+    }
+  } else {
+    await new Promise((resolve, reject) => sqliteDb.exec(SCHEMA, err => err ? reject(err) : resolve()));
+  }
+  const columns = await all('PRAGMA table_info(call_tickets)');
+  const names = new Set(columns.map(column => column.name));
+  if (!names.has('tranzak_transaction_id')) await run('ALTER TABLE call_tickets ADD COLUMN tranzak_transaction_id TEXT');
+  if (!names.has('payment_status')) await run("ALTER TABLE call_tickets ADD COLUMN payment_status TEXT NOT NULL DEFAULT 'pending'");
+  if (!names.has('paid_at')) await run('ALTER TABLE call_tickets ADD COLUMN paid_at TEXT');
 }
 
-// --- Helpers Promise-based ---
-function run(sql, params = []) {
+async function run(sql, params = []) {
+  if (useTurso) {
+    const result = await libsqlClient.execute({ sql, args: params });
+    return { id: Number(result.lastInsertRowid || 0), changes: Number(result.rowsAffected || 0) };
+  }
   return new Promise((resolve, reject) => {
-    db.run(sql, params, function (err) {
+    sqliteDb.run(sql, params, function (err) {
       if (err) return reject(err);
       resolve({ id: this.lastID, changes: this.changes });
     });
   });
 }
 
-function get(sql, params = []) {
-  return new Promise((resolve, reject) => {
-    db.get(sql, params, (err, row) => {
-      if (err) return reject(err);
-      resolve(row);
-    });
-  });
+async function get(sql, params = []) {
+  if (useTurso) {
+    const result = await libsqlClient.execute({ sql, args: params });
+    return result.rows[0] ? Object.assign({}, result.rows[0]) : undefined;
+  }
+  return new Promise((resolve, reject) => sqliteDb.get(sql, params, (err, row) => err ? reject(err) : resolve(row)));
 }
 
-function all(sql, params = []) {
-  return new Promise((resolve, reject) => {
-    db.all(sql, params, (err, rows) => {
-      if (err) return reject(err);
-      resolve(rows);
-    });
-  });
+async function all(sql, params = []) {
+  if (useTurso) {
+    const result = await libsqlClient.execute({ sql, args: params });
+    return result.rows.map(row => Object.assign({}, row));
+  }
+  return new Promise((resolve, reject) => sqliteDb.all(sql, params, (err, rows) => err ? reject(err) : resolve(rows)));
 }
 
-/**
- * Comptes de démonstration re-seedés (UPSERT) à chaque démarrage du serveur.
- * L'UPSERT (ON CONFLICT(handle)) garantit l'idempotence : le mot de passe et
- * le rôle sont ré-alignés sur les valeurs de référence à chaque redémarrage,
- * sans dupliquer ni perdre les autres données du compte (solde MonCash, etc.).
- */
 const DEFAULT_ACCOUNTS = [
   { handle: 'superadmin', role: 'superadmin', password: 'EmpireEngine2026!', moncash_balance: 500.00 },
   { handle: 'prof_jean', role: 'teacher', password: 'PassProf2026!', moncash_balance: 0 },
@@ -200,62 +203,40 @@ const DEFAULT_ACCOUNTS = [
 async function seedDefaultAccounts() {
   for (const account of DEFAULT_ACCOUNTS) {
     const passwordHash = await bcrypt.hash(account.password, 10);
-    await run(
-      `INSERT INTO users (handle, email, password_hash, role, lang, moncash_balance)
+    await run(`INSERT INTO users (handle, email, password_hash, role, lang, moncash_balance)
        VALUES (?, ?, ?, ?, 'fr', ?)
-       ON CONFLICT(handle) DO UPDATE SET
-         password_hash = excluded.password_hash,
-         role = excluded.role`,
-      [account.handle, `${account.handle}@balart.local`, passwordHash, account.role, account.moncash_balance]
-    );
+       ON CONFLICT(handle) DO UPDATE SET password_hash=excluded.password_hash, role=excluded.role`,
+      [account.handle, `${account.handle}@balart.local`, passwordHash, account.role, account.moncash_balance]);
   }
 }
 
 async function createCallTicket({ ticketCode, clientPhone, operator, amountHtg, totalSeconds = 0 }) {
-  const result = await run(
-    `INSERT INTO call_tickets
-      (ticket_code, client_phone, operator, amount_htg, total_seconds, remaining_seconds, status)
-     VALUES (?, ?, ?, ?, ?, 0, 'pending')`,
-    [ticketCode, clientPhone, operator, amountHtg, totalSeconds]
-  );
-  return get('SELECT * FROM call_tickets WHERE id = ?', [result.id]);
+  const result = await run(`INSERT INTO call_tickets (ticket_code, client_phone, operator, amount_htg, total_seconds, remaining_seconds, status)
+    VALUES (?, ?, ?, ?, ?, 0, 'pending')`, [ticketCode, clientPhone, operator, amountHtg, totalSeconds]);
+  return get('SELECT * FROM call_tickets WHERE ticket_code = ?', [ticketCode]);
 }
-
 async function getPhoneBalance(clientPhone) {
-  return get(
-    `SELECT * FROM call_tickets
-     WHERE client_phone = ? AND remaining_seconds > 0
-     ORDER BY updated_at DESC, id DESC LIMIT 1`,
-    [clientPhone]
-  );
+  return get(`SELECT * FROM call_tickets WHERE client_phone = ? AND remaining_seconds > 0
+    ORDER BY updated_at DESC, id DESC LIMIT 1`, [clientPhone]);
 }
-
 async function decrementCallSeconds(ticketCode, secondsConsumed) {
   const consumed = Math.max(0, Math.min(86400, Math.floor(Number(secondsConsumed) || 0)));
   const ticket = await get('SELECT * FROM call_tickets WHERE ticket_code = ?', [ticketCode]);
   if (!ticket) return null;
   const remaining = Math.max(0, Number(ticket.remaining_seconds) - consumed);
-  await run(
-    `UPDATE call_tickets
-     SET remaining_seconds = ?, status = ?, updated_at = datetime('now')
-     WHERE ticket_code = ?`,
-    [remaining, remaining === 0 ? 'completed' : 'active', ticketCode]
-  );
+  await run(`UPDATE call_tickets SET remaining_seconds=?, status=?, updated_at=datetime('now') WHERE ticket_code=?`,
+    [remaining, remaining === 0 ? 'completed' : 'active', ticketCode]);
   return get('SELECT * FROM call_tickets WHERE ticket_code = ?', [ticketCode]);
 }
-
 async function saveRemainingSeconds(ticketCode, remainingSeconds) {
   const remaining = Math.max(0, Math.floor(Number(remainingSeconds) || 0));
-  await run(
-    `UPDATE call_tickets
-     SET remaining_seconds = ?, status = ?, updated_at = datetime('now')
-     WHERE ticket_code = ?`,
-    [remaining, remaining === 0 ? 'completed' : 'active', ticketCode]
-  );
+  await run(`UPDATE call_tickets SET remaining_seconds=?, status=?, updated_at=datetime('now') WHERE ticket_code=?`,
+    [remaining, remaining === 0 ? 'completed' : 'active', ticketCode]);
   return get('SELECT * FROM call_tickets WHERE ticket_code = ?', [ticketCode]);
 }
 
 module.exports = {
   db, initSchema, run, get, all, DB_PATH, seedDefaultAccounts, DEFAULT_ACCOUNTS,
   createCallTicket, getPhoneBalance, decrementCallSeconds, saveRemainingSeconds,
+  isTurso: useTurso,
 };

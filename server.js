@@ -1,5 +1,7 @@
 'use strict';
 
+require('dotenv').config();
+
 /**
  * BAL'ART PRODUCTION V2 — Serveur Unifié
  * Express + WebSocketServer sur la même instance HTTP (endpoint /ws).
@@ -25,8 +27,24 @@ const JWT_SECRET = process.env.JWT_SECRET || 'balart-production-v2-dev-secret';
 const COMMISSION_RATE = 0.20;
 
 const app = express();
+app.set('trust proxy', 1);
 const server = http.createServer(app);
 const wss = new WebSocketServer({ server, path: '/ws' });
+
+function publicBaseUrl(req) {
+  return String(process.env.RENDER_EXTERNAL_URL || process.env.PUBLIC_BASE_URL || (req && req.protocol + '://' + req.get('host')) || 'http://localhost:' + PORT).replace(/\/$/, '');
+}
+function safeText(value, max) {
+  const text = String(value == null ? '' : value).replace(/[<>]/g, '').replace(/\b(?:OR|UNION|SELECT|DROP|INSERT|DELETE)\b/gi, '').trim();
+  return text.slice(0, max || 500);
+}
+function validHaitiPhone(value) {
+  return /^\+509[2-4]\d{7}$/.test(String(value || '').replace(/\s+/g, ''));
+}
+function validAmountAndPlan(minutes, amount) {
+  const plans = {10:250,20:450,30:650};
+  return Object.prototype.hasOwnProperty.call(plans, Number(minutes)) && Number(amount) === plans[Number(minutes)];
+}
 
 // --- Middlewares globaux ---
 app.use(cors());
@@ -75,6 +93,7 @@ function requireRole(role) {
 // ===========================================================================
 const clients = new Set();
 const agentStatuses = new Map();
+const activeTicketSessions = new Map();
 
 wss.on('connection', (ws) => {
   clients.add(ws);
@@ -99,6 +118,7 @@ wss.on('connection', (ws) => {
       const remaining = Math.max(0, Math.floor(Number(ws.remainingSeconds) || 0));
       callTickets.saveRemainingSeconds(ws.activeTicketCode, remaining).catch(() => {});
       broadcast({ type: 'call:peer_disconnected', ticketCode: ws.activeTicketCode, remainingSeconds: remaining, ts: Date.now() });
+      broadcast({ type: 'call:hangup', ticketCode: ws.activeTicketCode, remainingSeconds: remaining, ts: Date.now() });
     }
     clients.delete(ws);
   });
@@ -167,16 +187,11 @@ function handleWsMessage(ws, data) {
     case 'webrtc:offer':
     case 'webrtc:answer':
     case 'webrtc:ice':
-    case 'call:accept':
     case 'call:hangup': {
       if (data.ticketCode) {
         ws.activeTicketCode = String(data.ticketCode);
         if (Number.isFinite(Number(data.remainingSeconds))) ws.remainingSeconds = Math.max(0, Math.floor(Number(data.remainingSeconds)));
-      }
-      if (data.agentHandle) {
-        const status = data.type === 'call:accept' ? 'in_call' : 'available';
-        agentStatuses.set(data.agentHandle, status);
-        broadcast({ type: 'agent:status', agentHandle: data.agentHandle, status, ts: Date.now() });
+        if (data.type === 'call:hangup' && activeTicketSessions.get(data.ticketCode) === ws) activeTicketSessions.delete(data.ticketCode);
       }
       broadcast({ ...data, ts: Date.now() }, (peer) => peer !== ws);
       break;
@@ -198,6 +213,24 @@ function handleWsMessage(ws, data) {
       }
       break;
     }
+    case 'call:accept': {
+      const ticketCode = String(data.ticketCode || '').trim();
+      if (ticketCode) {
+        callTickets.get('SELECT * FROM call_tickets WHERE ticket_code=?', [ticketCode]).then((ticket) => {
+          if (ticket && (Number(ticket.remaining_seconds) <= 0 || ticket.status === 'completed' || ticket.status === 'cancelled')) {
+            ws.send(JSON.stringify({ type: 'call:expired', ticketCode, message: 'Crédit épuisé', ts: Date.now() }));
+            return;
+          }
+          const existing = activeTicketSessions.get(ticketCode);
+          if (existing && existing !== ws) { ws.send(JSON.stringify({ type: 'call:blocked', ticketCode, message: 'Ce ticket est déjà consommé par une autre session', ts: Date.now() })); return; }
+          activeTicketSessions.set(ticketCode, ws); ws.activeTicketCode = ticketCode;
+          if (Number.isFinite(Number(data.remainingSeconds))) ws.remainingSeconds = Math.max(0, Math.floor(Number(data.remainingSeconds)));
+          if (data.agentHandle) { agentStatuses.set(data.agentHandle, 'in_call'); broadcast({ type: 'agent:status', agentHandle: data.agentHandle, status: 'in_call', ts: Date.now() }); }
+          broadcast({ ...data, ts: Date.now() }, (peer) => peer !== ws);
+        }).catch(() => ws.send(JSON.stringify({ type: 'call:blocked', ticketCode, message: 'Ticket impossible à vérifier', ts: Date.now() })));
+      }
+      break;
+    }
     default:
       ws.send(JSON.stringify({ type: 'error', message: `Type de message inconnu: ${data.type}` }));
   }
@@ -209,7 +242,12 @@ function handleWsMessage(ws, data) {
 app.post('/api/auth/register', async (req, res) => {
   try {
     const { handle, email, password, lang } = req.body || {};
-    if (!handle || !password) return res.status(400).json({ error: 'handle et password requis' });
+    const handleSafe = safeText(handle, 80);
+    const emailSafe = String(email || '').trim();
+    if (!handleSafe || !password) return res.status(400).json({ error: 'handle et password requis' });
+    if (handleSafe !== String(handle).trim() || /[<>]|\b(?:OR|UNION|SELECT|DROP|INSERT|DELETE)\b/i.test(String(handle))) return res.status(400).json({ error: 'Handle invalide' });
+    if (emailSafe && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(emailSafe)) return res.status(400).json({ error: 'Email invalide' });
+
     const hash = await bcrypt.hash(password, 10);
     const result = await run(
       'INSERT INTO users (handle, email, password_hash, role, lang, moncash_balance) VALUES (?, ?, ?, ?, ?, ?)',
@@ -228,6 +266,10 @@ app.post('/api/auth/register', async (req, res) => {
 app.post('/api/auth/login', async (req, res) => {
   try {
     const { handle, password } = req.body || {};
+    const handleSafe = safeText(handle, 80);
+    if (!handleSafe || !password) return res.status(400).json({ error: 'handle et password requis' });
+    if (handleSafe !== String(handle).trim() || /[<>]|\b(?:OR|UNION|SELECT|DROP|INSERT|DELETE)\b/i.test(String(handle))) return res.status(400).json({ error: 'Handle invalide' });
+
     const user = await get('SELECT * FROM users WHERE handle = ?', [handle]);
     if (!user || !user.password_hash) return res.status(401).json({ error: 'Identifiants invalides' });
     const ok = await bcrypt.compare(password, user.password_hash);
@@ -564,15 +606,20 @@ app.post('/api/payment/init', async (req, res) => {
     const normalizedPhone = String((req.body || {}).phone || '').replace(/\s+/g, '');
     const paymentOperator = String((req.body || {}).operator || '').toLowerCase();
     const requestedMinutes = Math.floor(Number((req.body || {}).minutes));
+    const requestedAmount = Number((req.body || {}).amount_htg);
     const plans = { 10: 250, 20: 450, 30: 650 };
-    if (!normalizedPhone || !['moncash', 'natcash'].includes(paymentOperator)) {
-      return res.status(400).json({ error: 'phone et operator (moncash/natcash) requis' });
+    if (!validHaitiPhone(normalizedPhone)) return res.status(400).json({ error: 'Téléphone Haïti invalide (+509...)' });
+    if (!['moncash', 'natcash'].includes(paymentOperator)) {
+      return res.status(400).json({ error: 'operator (moncash/natcash) requis' });
     }
     if (!Object.prototype.hasOwnProperty.call(plans, requestedMinutes)) {
       return res.status(400).json({ error: 'Forfait invalide' });
     }
-
     const amount = plans[requestedMinutes];
+    if (requestedAmount !== amount) {
+      return res.status(400).json({ error: 'Montant invalide pour le forfait sélectionné' });
+    }
+
     const paidMinutes = requestedMinutes;
     const ticketCode = 'BA-' + crypto.randomBytes(12).toString('hex').toUpperCase();
     const ticket = await callTickets.createCallTicket({
@@ -583,7 +630,7 @@ app.post('/api/payment/init', async (req, res) => {
       totalSeconds: paidMinutes * 60,
     });
 
-    const tranzakKey = process.env.TRANZAK_API_KEY;
+    const tranzakKey = process.env.PAYMENT_MODE === 'sandbox' ? '' : process.env.TRANZAK_API_KEY;
     if (tranzakKey) {
       const baseUrl = String(process.env.TRANZAK_BASE_URL || 'https://tranzak.co').replace(/\/$/, '');
       const referenceUrl = encodeURIComponent(ticketCode);
@@ -851,14 +898,22 @@ app.get('/api/admin/finance-stats', requireRole('teacher'), async (req, res) => 
   }
 });
 
-app.get('/api/rtc-config', (req, res) => {
-  res.json({
-    iceServers: [
-      { urls: 'stun:stun.l.google.com:19302' },
-      { urls: 'stun:stun1.l.google.com:19302' },
-    ],
-  });
+app.get('/api/webrtc/ice-config', (req, res) => {
+  const iceServers = [
+    { urls: 'stun:stun.l.google.com:19302' },
+    { urls: 'stun:stun1.l.google.com:19302' },
+  ];
+  const turnUrls = String(process.env.TURN_URLS || process.env.TURN_URL || '').split(/[,;]/).map(v => v.trim()).filter(Boolean);
+  if (turnUrls.length) {
+    const turn = { urls: turnUrls };
+    if (process.env.TURN_USERNAME) turn.username = process.env.TURN_USERNAME;
+    if (process.env.TURN_CREDENTIAL) turn.credential = process.env.TURN_CREDENTIAL;
+    iceServers.push(turn);
+  }
+  res.json({ iceServers, public_base_url: publicBaseUrl(req), wss: publicBaseUrl(req).replace(/^http/, 'ws') + '/ws' });
 });
+
+app.get('/api/rtc-config', (req, res) => res.redirect(307, '/api/webrtc/ice-config'));
 
 app.post('/api/payment/return', async (req, res) => {
   try {

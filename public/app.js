@@ -279,6 +279,8 @@ function handleAuthSubmit(event) {
   var email = qs('#authEmail').value.trim();
   var error = qs('#authError');
   if (!handle || !password) { error.textContent = 'Handle et mot de passe requis.'; error.hidden = false; return; }
+  if (/[<>]|(?:\\bOR\\b|UNION|SELECT|DROP|INSERT|DELETE)/i.test(handle + ' ' + email)) { error.textContent = 'Caractères non autorisés.'; error.hidden=false; return; }
+  if (authMode === 'register' && email && !/^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(email)) { error.textContent='Adresse email invalide.'; error.hidden=false; return; }
   var path = authMode === 'register' ? '/api/auth/register' : '/api/auth/login';
   var body = authMode === 'register'
     ? {handle:handle, email:email, password:password, lang:document.documentElement.lang || 'fr'}
@@ -422,7 +424,7 @@ async function launchCall() {
   var phone = qs('#payPhone').value.trim();
   var errEl = qs('#payError');
   var normalizedPhone = phone.replace(/\s+/g, '');
-  if (!/^(?:\+?509)?[2-4]\d{7}$/.test(normalizedPhone)) {
+  if (!/^\+509[2-4]\d{7}$/.test(normalizedPhone)) {
     errEl.textContent = 'Numéro invalide (format Haïti : +509XXXXXXXX).';
     errEl.hidden = false;
     return;
@@ -626,11 +628,7 @@ async function startCallMedia(agentMode) {
     }
     localMediaStream = await navigator.mediaDevices.getUserMedia({audio:true, video:!audioOnlyMode});
     qs('#localVideo').srcObject = localMediaStream;
-    var rtcConfig = { iceServers: [{ urls: 'stun:stun.l.google.com:19302' }, { urls: 'stun:stun1.l.google.com:19302' }] };
-    try {
-      var rtcResponse = await fetch('/api/rtc-config', { credentials: 'same-origin' });
-      if (rtcResponse.ok) rtcConfig = await rtcResponse.json();
-    } catch (e) {}
+    var rtcConfig = await loadIceConfig();
     peerConnection = new RTCPeerConnection(rtcConfig);
     localMediaStream.getTracks().forEach(function(track){ peerConnection.addTrack(track, localMediaStream); });
     peerConnection.onicecandidate = function(event){
@@ -904,4 +902,14 @@ function handleTranzakReturn() {
       toast('Paiement en cours de vérification côté serveur.', 'success');
     }
   }).catch(function(){ toast('Impossible de vérifier le retour Tranzak.', 'danger'); });
+}
+
+/* ---------- ICE Configuration ---------- */
+var iceConfigPromise = null;
+function loadIceConfig() {
+  if (iceConfigPromise) return iceConfigPromise;
+  iceConfigPromise = fetch('/api/webrtc/ice-config', {credentials:'same-origin'})
+    .then(function(res){ if (!res.ok) throw new Error('Configuration ICE indisponible'); return res.json(); })
+    .catch(function(){ return {iceServers:[{urls:'stun:stun.l.google.com:19302'}]}; });
+  return iceConfigPromise;
 }
