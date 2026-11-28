@@ -275,6 +275,7 @@ button.ghost.small { padding: 5px 11px; font-size: .76rem; border-radius: 999px;
   padding: 16px;
   box-shadow: 0 16px 38px rgba(15, 23, 42, 0.09);
   min-height: 290px;
+  min-width: 420px;
 }
 .plans-section, .guarantees-section { margin-top: 54px; }
 .section-heading { display: flex; align-items: flex-end; justify-content: space-between; margin-bottom: 18px; }
@@ -410,7 +411,9 @@ button.secondary {
 .live-agent-row {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 12px;
+  width: 100%;
+  padding-right: 4px;
 }
 .live-agent-avatar {
   width: 38px;
@@ -425,49 +428,56 @@ button.secondary {
   font-weight: 800;
   border: 1px solid #BAE6FD;
 }
-.live-agent-info { min-width: 120px; }
-.live-agent-status { margin-left: auto; }
-.live-agent-price { white-space: nowrap; }
-.hero-availability-strip .status-dot { width: 8px; height: 8px; }
-.hero-availability-strip span:nth-child(2)::before {
-  content: '';
-  width: 8px;
-  height: 8px;
-  border-radius: 50%;
-  background: #F59E0B;
-  box-shadow: 0 0 0 3px rgba(245, 158, 11, 0.12);
+.live-agent-info {
+  min-width: 150px;
+  margin-right: 8px;
 }
-.hero-availability-strip span:nth-child(3)::before {
-  content: '';
-  width: 14px;
-  height: 14px;
-  border: 2px solid #10B981;
-  border-radius: 4px;
-  box-sizing: border-box;
+.live-agent-info strong,
+.live-agent-info small {
+  display: block;
+  margin: 0;
 }
-
-/* ===== Tableau financier SuperAdmin ===== */
-.finance-dashboard {
-  margin-top: 24px;
-  background: #FFFFFF;
-  border: 1px solid #E2E8F0;
-  border-radius: 16px;
-  box-shadow: 0 16px 38px rgba(15,23,42,.08);
-  padding: 22px;
+.live-agent-info small {
+  margin-top: 4px;
+  color: #64748B;
 }
-.finance-dashboard-header { display:flex; align-items:center; justify-content:space-between; gap:16px; margin-bottom:18px; }
-.finance-dashboard-header h3 { margin:5px 0 0; }
-.finance-kicker { color:#047857; font-size:.68rem; font-weight:800; letter-spacing:.08em; }
-.finance-kpi-grid { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:12px; }
-.finance-kpi-card { background:#FFFFFF; border:1px solid #E2E8F0; border-radius:16px; box-shadow:0 10px 24px rgba(15,23,42,.07); padding:16px; }
-.finance-kpi-card span { display:block; color:#64748B; font-size:.72rem; font-weight:700; margin-bottom:8px; }
-.finance-kpi-card strong { color:#0F172A; font-size:1.18rem; }
-.finance-tickets { margin-top:18px; }
-.finance-recent-list { display:grid; gap:8px; }
-.finance-ticket-row { display:flex; justify-content:space-between; align-items:center; background:#FFFFFF; border:1px solid #E2E8F0; border-radius:12px; padding:10px 12px; }
-.finance-ticket-row div { display:flex; flex-direction:column; }
-.finance-ticket-row small { color:#64748B; }
-.finance-updated { display:block; margin-top:12px; color:#64748B; }
+.live-agent-status {
+  margin-left: auto;
+  margin-right: 10px;
+}
+.live-agent-status.in-call {
+  color: #DC2626;
+}
+.live-agent-status.in-call::before {
+  background: #EF4444;
+  box-shadow: 0 0 8px rgba(239,68,68,.55);
+}
+.live-agent-price {
+  min-width: 82px;
+  margin: 0 10px;
+  white-space: nowrap;
+  text-align: center;
+}
+.live-agent-call {
+  margin-right: 2px;
+  white-space: nowrap;
+}
+.agent-ringing-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin: 12px 0;
+  padding: 7px 11px;
+  border: 1px solid #EF4444;
+  border-radius: 999px;
+  background: #FEF2F2;
+  color: #B91C1C;
+  font-weight: 800;
+  animation: ringingPulse 1s ease-in-out infinite;
+}
+@keyframes ringingPulse {
+  50% { box-shadow: 0 0 0 5px rgba(239,68,68,.10); }
+}
 @media (max-width:900px){ .finance-kpi-grid{ grid-template-columns:repeat(2,minmax(0,1fr)); } }
 @media (max-width:560px){ .finance-kpi-grid{ grid-template-columns:1fr; } .finance-dashboard-header{ align-items:flex-start; flex-direction:column; } }
 

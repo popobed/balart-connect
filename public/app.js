@@ -507,6 +507,15 @@ function handleCallWebSocketMessage(data) {
   } else if (data.type === 'chat:message' && callRoomOpen) {
     if (data.ticketCode && activeTicketCode && data.ticketCode !== activeTicketCode) return;
     appendCallChatMessage(data.handle || 'Conseiller', data.text, false);
+  } else if (data.type === 'agent:status') {
+    var statusElements = qsa('.live-agent-status');
+    statusElements.forEach(function(el){
+      var inCall = data.status === 'in_call';
+      el.textContent = inCall ? 'En appel' : 'Disponible';
+      el.classList.toggle('in-call', inCall);
+    });
+  } else if (data.type === 'agent:ring') {
+    ringNewAgentCall();
   }
 }
 function bootstrap() {
@@ -649,6 +658,41 @@ function endCallRoom(reason) {
   toast((reason === 'timeout' ? 'Temps écoulé.' : 'Appel terminé.') + ' ' + remainingMinutes + ' minute(s) conservée(s).', 'success');
 }
 
+/* ---------- Agent Ringtone ---------- */
+var agentRingContext = null;
+var agentRingInterval = null;
+
+function playAgentRingtone() {
+  try {
+    if (!agentRingContext) agentRingContext = new (window.AudioContext || window.webkitAudioContext)();
+    var oscillator = agentRingContext.createOscillator();
+    var gain = agentRingContext.createGain();
+    oscillator.type = 'sine';
+    oscillator.frequency.value = 880;
+    gain.gain.value = 0.05;
+    oscillator.connect(gain);
+    gain.connect(agentRingContext.destination);
+    oscillator.start();
+    setTimeout(function(){ oscillator.stop(); }, 450);
+  } catch (e) {}
+}
+
+function ringNewAgentCall() {
+  var badge = qs('#agentRingBadge');
+  if (badge) badge.hidden = false;
+  playAgentRingtone();
+  if (agentRingInterval) clearInterval(agentRingInterval);
+  agentRingInterval = setInterval(playAgentRingtone, 1600);
+}
+
+function stopAgentRingtone() {
+  if (agentRingInterval) clearInterval(agentRingInterval);
+  agentRingInterval = null;
+  var badge = qs('#agentRingBadge');
+  if (badge) badge.hidden = true;
+}
+
+/* ---------- Global Click Delegation ---------- */
 function initGlobalClickDelegation() {
   document.addEventListener('click', function(event) {
     var button = event.target.closest('button');
@@ -687,7 +731,10 @@ function initGlobalClickDelegation() {
       return;
     }
     if (button.classList.contains('agent-answer-btn')) {
+      stopAgentRingtone();
+      var agentHandle = currentUser ? currentUser.handle : 'prof_jean';
       openCallRoom('AGENT-' + button.dataset.callId, activeCallSeconds || 1200, true);
+      wsCallSend({type:'call:accept', ticketCode:activeTicketCode, remainingSeconds:activeCallSeconds, agentHandle:agentHandle});
       return;
     }
     if (button.dataset.paymentTab) {

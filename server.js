@@ -72,6 +72,7 @@ function requireRole(role) {
 // WEBSOCKET — hub temps réel unifié (chat stream, appels language, sections)
 // ===========================================================================
 const clients = new Set();
+const agentStatuses = new Map();
 
 wss.on('connection', (ws) => {
   clients.add(ws);
@@ -169,6 +170,11 @@ function handleWsMessage(ws, data) {
       if (data.ticketCode) {
         ws.activeTicketCode = String(data.ticketCode);
         if (Number.isFinite(Number(data.remainingSeconds))) ws.remainingSeconds = Math.max(0, Math.floor(Number(data.remainingSeconds)));
+      }
+      if (data.agentHandle) {
+        const status = data.type === 'call:accept' ? 'in_call' : 'available';
+        agentStatuses.set(data.agentHandle, status);
+        broadcast({ type: 'agent:status', agentHandle: data.agentHandle, status, ts: Date.now() });
       }
       broadcast({ ...data, ts: Date.now() }, (peer) => peer !== ws);
       break;
@@ -626,6 +632,7 @@ app.post('/api/payment/confirm', async (req, res) => {
         level: `${ticket.operator} · ${Math.floor(ticket.total_seconds / 60)} min`,
         ts: Date.now(),
       });
+      broadcast({ type: 'agent:ring', ticketCode, ts: Date.now() });
     }
 
     const confirmed = await callTickets.get('SELECT * FROM call_tickets WHERE ticket_code = ?', [ticketCode]);
