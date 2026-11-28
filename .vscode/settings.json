@@ -1,0 +1,8 @@
+{
+    "chat.tools.terminal.autoApprove": {
+        "/^Set-Location 'C:\\\\Users\\\\JHAM GOAT\\\\AAA_EmpireEngine\\\\PROJETS\\\\balart_production_v2'; git restore --source=backup-avant-vrai-pop -- public/assets/agent-balart-hero\\.png; node --check public/app\\.js; \\(Get-FileHash public/assets/agent-balart-hero\\.png -Algorithm SHA256\\)\\.Hash$/": {
+            "approve": true,
+            "matchCommandLine": true
+        }
+    }
+}

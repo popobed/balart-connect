@@ -27,54 +27,54 @@
         "selector": ".hero-grid",
         "top": 100,
         "width": 1232,
-        "height": 620
+        "height": 858
       },
       {
         "selector": "#agents",
-        "top": 804,
+        "top": 1036,
         "width": 1232,
-        "height": 729
+        "height": 102
       },
       {
         "selector": "#solutions",
-        "top": 1533,
+        "top": 1138,
         "width": 1232,
-        "height": 471
+        "height": 61
       },
       {
         "selector": ".plans-section",
-        "top": 2369,
+        "top": 1582,
         "width": 1232,
-        "height": 356
+        "height": 361
       },
       {
         "selector": ".guarantees-section",
-        "top": 2779,
+        "top": 1997,
         "width": 1232,
-        "height": 310
+        "height": 298
       },
       {
         "selector": ".home-academy-section",
-        "top": 3089,
+        "top": 2295,
         "width": 1232,
-        "height": 2651
+        "height": 2698
       },
       {
         "selector": ".operations-band",
-        "top": 5740,
+        "top": 4992,
         "width": 1232,
         "height": 103
       },
       {
         "selector": ".faq-section",
-        "top": 5843,
+        "top": 5095,
         "width": 1232,
-        "height": 175
+        "height": 163
       },
       {
         "selector": ".site-footer",
-        "top": 6253,
-        "width": 1240,
+        "top": 5492,
+        "width": 1280,
         "height": 558
       }
     ],
@@ -83,27 +83,27 @@
       {
         "plan": "decouverte",
         "modalVisible": true,
-        "providerSelected": true
+        "providerSelected": false
       },
       {
         "plan": "standard",
         "modalVisible": true,
-        "providerSelected": true
+        "providerSelected": false
       },
       {
         "plan": "pro",
         "modalVisible": true,
-        "providerSelected": true
+        "providerSelected": false
       }
     ],
-    "agentModalVisible": true,
+    "agentModalVisible": false,
     "navigation": {
       "home": true,
-      "language": true,
-      "education": true,
-      "team": true,
-      "contact": true,
-      "legal": true
+      "language": false,
+      "education": false,
+      "team": false,
+      "contact": false,
+      "legal": false
     }
   },
   "mobile": {
@@ -113,12 +113,6 @@
         "complete": true,
         "naturalWidth": 1672,
         "naturalHeight": 941
-      },
-      {
-        "src": "/assets/academy-live.jpg",
-        "complete": true,
-        "naturalWidth": 1600,
-        "naturalHeight": 2400
       }
     ],
     "brokenImgs": [],
@@ -131,55 +125,55 @@
     "sections": [
       {
         "selector": ".hero-grid",
-        "top": 76,
-        "width": 375,
-        "height": 952
+        "top": 108,
+        "width": 327,
+        "height": 1203
       },
       {
         "selector": "#agents",
-        "top": 1112,
-        "width": 375,
-        "height": 802
+        "top": 1466,
+        "width": 327,
+        "height": 158
       },
       {
         "selector": "#solutions",
-        "top": 1914,
-        "width": 375,
-        "height": 485
+        "top": 1624,
+        "width": 327,
+        "height": 94
       },
       {
         "selector": ".plans-section",
-        "top": 2785,
-        "width": 375,
-        "height": 902
+        "top": 2143,
+        "width": 327,
+        "height": 1011
       },
       {
         "selector": ".guarantees-section",
-        "top": 3741,
-        "width": 375,
-        "height": 768
+        "top": 3209,
+        "width": 327,
+        "height": 837
       },
       {
         "selector": ".home-academy-section",
-        "top": 4510,
-        "width": 375,
-        "height": 683
+        "top": 4046,
+        "width": 327,
+        "height": 357
       },
       {
         "selector": ".operations-band",
-        "top": 5193,
-        "width": 375,
-        "height": 175
+        "top": 4403,
+        "width": 327,
+        "height": 196
       },
       {
         "selector": ".faq-section",
-        "top": 5367,
-        "width": 375,
-        "height": 162
+        "top": 4599,
+        "width": 327,
+        "height": 184
       },
       {
         "selector": ".site-footer",
-        "top": 5755,
+        "top": 5046,
         "width": 375,
         "height": 664
       }
@@ -189,27 +183,27 @@
       {
         "plan": "decouverte",
         "modalVisible": true,
-        "providerSelected": true
+        "providerSelected": false
       },
       {
         "plan": "standard",
         "modalVisible": true,
-        "providerSelected": true
+        "providerSelected": false
       },
       {
         "plan": "pro",
         "modalVisible": true,
-        "providerSelected": true
+        "providerSelected": false
       }
     ],
-    "agentModalVisible": true,
+    "agentModalVisible": false,
     "navigation": {
       "home": true,
-      "language": true,
-      "education": true,
-      "team": true,
-      "contact": true,
-      "legal": true
+      "language": false,
+      "education": false,
+      "team": false,
+      "contact": false,
+      "legal": false
     }
   },
   "consoleErrors": []

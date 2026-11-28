@@ -52,7 +52,11 @@ var state = {
 };
 
 var NAV_ITEMS = [
-  { id: 'home', label: 'Accueil', view: 'home' }
+  { id: 'agents', label: 'Agents en direct', view: 'home', scroll: '#agents' },
+  { id: 'forfaits', label: 'Forfaits HTG', view: 'home', scroll: '#forfaits' },
+  { id: 'solutions', label: 'Solutions BPO', view: 'home', scroll: '#solutions' },
+  { id: 'academy', label: 'Academy', view: 'education', scroll: null },
+  { id: 'contact', label: 'Contact', view: 'contact', scroll: null }
 ];
 
 var PLANS = [
@@ -152,7 +156,11 @@ function initTopBar() {
       btn.type = 'button';
       btn.textContent = item.label;
       btn.dataset.view = item.view;
-      btn.addEventListener('click', function(){ switchView(item.view); });
+      if (item.scroll) btn.dataset.scroll = item.scroll;
+      btn.addEventListener('click', function(){
+        switchView(item.view);
+        if (item.scroll) setTimeout(function(){ var el=qs(item.scroll); if(el) el.scrollIntoView({behavior:'smooth',block:'start'}); },30);
+      });
       nav.appendChild(btn);
     });
   }
@@ -161,7 +169,7 @@ function initTopBar() {
   qsa('.auth-toggle-btn').forEach(function(b){ b.addEventListener('click', function(){ updateAuthModalMode(b.dataset.mode); }); });
   qs('#authForm').addEventListener('submit', handleAuthSubmit);
   qs('#loginBtn').addEventListener('click', function(){
-    switchView('agent');
+    openAuthModal('login');
   });
   qs('#logoutBtn').addEventListener('click', doLogout);
   qs('#langSelect').addEventListener('change', function(e){
@@ -261,7 +269,11 @@ function switchView(name) {
 }
 function renderActiveView(name) {
   if (name === 'home') renderHome();
-  else if (name === 'agent') renderAgentView();
+  else if (name === 'agent') { refreshPrivateViews(); renderAgentView(); }
+  else if (name === 'education') { if(typeof loadCourses==='function') loadCourses(); }
+  else if (name === 'contact') { /* Vue déjà rendue dans le DOM */ }
+  else if (name === 'language') { /* Annuaire déjà rendu */ }
+  else if (name === 'team') { /* Vue équipe déjà rendue */ }
 }
 /* ---------- Agent View ---------- */
 function applyLanguage(lang) {
@@ -587,6 +599,11 @@ function bootstrap() {
   initAgentLoginForm();
   initGlobalClickDelegation();
   renderHomeAgentsAndSolutions();
+  restoreSession();
+  refreshPrivateViews();
+  var savedLang = null;
+  try { savedLang = localStorage.getItem('balart_language'); } catch (e) {}
+  if (savedLang) { var langSelect=qs('#langSelect'); if(langSelect) langSelect.value=savedLang; applyLanguage(savedLang); }
 }
 
 /* ---------- Resume Balance ---------- */
@@ -702,4 +719,331 @@ function openCallRoom(ticketCode, seconds, agentMode) {
   }, 1000);
   if (typeof connectCallWebSocket === 'function') connectCallWebSocket();
   if (typeof wsCallSend === 'function') wsCallSend({type:'call:accept',ticketCode:ticketCode,remainingSeconds:activeCallSeconds});
+}
+
+/* Compatibilité complète des contrôles publics et privés */
+function initGlobalClickDelegation() {
+  document.addEventListener('click', function(event) {
+    var target = event.target.closest('button,a,[data-action],[data-scroll-to],[data-navigate]');
+    if (!target) return;
+
+    var action = target.dataset.action;
+    if (action === 'call-agent') {
+      event.preventDefault();
+      openPaymentModal('standard');
+    } else if (action === 'choose-plan') {
+      event.preventDefault();
+      openPaymentModal(target.dataset.plan || 'standard');
+    } else if (action === 'open-payment') {
+      event.preventDefault();
+      openPaymentModal('standard');
+    }
+
+    var scrollTo = target.dataset.scrollTo;
+    if (scrollTo) {
+      event.preventDefault();
+      var section = qs(scrollTo);
+      if (section) section.scrollIntoView({behavior:'smooth',block:'start'});
+    }
+
+    var navigate = target.dataset.navigate;
+    if (navigate) {
+      event.preventDefault();
+      switchView(navigate);
+      window.scrollTo({top:0,behavior:'smooth'});
+    }
+
+    if (target.id === 'btnCallNow') openPaymentModal('standard');
+  }, true);
+}
+
+function preventPaymentFormReload() {
+  var paymentForm = qs('#paymentModal form');
+  if (paymentForm) paymentForm.addEventListener('submit', function(event){ event.preventDefault(); });
+}
+
+function initAgentLoginForm() {
+  var form = qs('#agentLoginForm');
+  if (!form) return;
+  form.addEventListener('submit', function(event) {
+    event.preventDefault();
+    var handle = qs('#agentLoginId').value.trim();
+    var password = qs('#agentLoginPassword').value;
+    qs('#authHandle').value = handle;
+    qs('#authPassword').value = password;
+    authMode = 'login';
+    handleAuthSubmit(event);
+  });
+}
+
+function appendCallChatMessage(handle, text, mine) {
+  var box = qs('#callChatMessages');
+  if (!box) return;
+  var message = document.createElement('div');
+  message.className = 'call-chat-message' + (mine ? ' mine' : '');
+  message.textContent = handle + ' : ' + text;
+  box.appendChild(message);
+  box.scrollTop = box.scrollHeight;
+}
+
+function endCallRoom(reason) {
+  if (callInterval) { clearInterval(callInterval); callInterval = null; }
+  callRoomOpen = false;
+  var room = qs('#callRoom');
+  if (room) room.hidden = true;
+  if (activeTicketCode) wsCallSend({type:'call:hangup',ticketCode:activeTicketCode,remainingSeconds:activeCallSeconds});
+  if (peerConnection) { peerConnection.close(); peerConnection = null; }
+  if (localMediaStream) localMediaStream.getTracks().forEach(function(track){ track.stop(); });
+  localMediaStream = null;
+  activeTicketCode = null;
+  toast(reason === 'remote' ? 'Le conseiller a terminé l’appel.' : 'Appel terminé.', reason === 'remote' ? 'danger' : 'success');
+}
+
+function announceCallEnded(message) { toast(message, 'success'); }
+function ringNewAgentCall() { var badge=qs('#agentRingBadge'); if(badge) badge.hidden=false; }
+
+function loadFinanceStats() {
+  if (!currentUser || currentUser.role !== 'superadmin') return;
+  api('/api/admin/finance-stats').then(function(stats){
+    var dashboard=qs('#financeDashboard');
+    if(dashboard) dashboard.hidden=false;
+    if(qs('#kpiMonCash')) qs('#kpiMonCash').textContent=(stats.revenue_moncash||0).toFixed(2)+' HTG';
+    if(qs('#kpiNatCash')) qs('#kpiNatCash').textContent=(stats.revenue_natcash||0).toFixed(2)+' HTG';
+    if(qs('#kpiActiveMinutes')) qs('#kpiActiveMinutes').textContent=(stats.active_minutes||0)+' min';
+  }).catch(function(){ });
+}
+
+function refreshPrivateViews() {
+  var topbar = qs('#topBar');
+  if (topbar) topbar.classList.toggle('is-authenticated', !!currentUser);
+  var pills = qsa('.moncash-pill,.user-pill,#logoutBtn');
+  pills.forEach(function(el){ el.hidden = !currentUser; el.classList.toggle('is-authenticated', !!currentUser); });
+  var agentView=qs('#view-agent');
+  var adminView=qs('#view-admin');
+  if(agentView) agentView.hidden = !(currentUser && (currentUser.role==='superadmin'||currentUser.role==='teacher'));
+  if(adminView) adminView.hidden = !(currentUser && currentUser.role==='superadmin');
+}
+
+/* ---------- Resume Balance ---------- */
+function checkTicketBalance(phone) {
+  var normalized = String(phone || '').replace(/\s+/g, '');
+  var result = qs('#resumeBalanceResult');
+  if (!normalized) {
+    if (result) { result.className = 'auth-error'; result.textContent = 'Saisissez votre numéro pour reprendre un appel.'; result.hidden = false; }
+    return Promise.reject(new Error('Numéro requis'));
+  }
+  return fetch('/api/tickets/balance/' + encodeURIComponent(normalized), {credentials:'same-origin'}).then(function(res){
+    if (!res.ok) throw new Error('Solde indisponible');
+    return res.json();
+  }).then(function(balance){
+    if (result) {
+      result.hidden = false;
+      if (balance.remaining_seconds > 0) {
+        result.className = 'resume-balance-success';
+        result.textContent = 'Solde trouvé : ' + balance.remaining_minutes + ' minute(s) — ticket ' + balance.ticket_code;
+        activeTicketCode = balance.ticket_code;
+        activeCallSeconds = balance.remaining_seconds;
+      } else {
+        result.className = 'auth-error';
+        result.textContent = 'Aucune minute disponible pour ce numéro.';
+      }
+    }
+    return balance;
+  });
+}
+
+async function initAndConfirmSandboxPayment(phone, operator, plan) {
+  var init = await api('/api/payment/init', {
+    method:'POST', body:JSON.stringify({phone:phone, operator:operator, minutes:plan.minutes, amount_htg:plan.price})
+  });
+  activeTicketCode = init.ticket_code;
+  activeCallSeconds = plan.minutes * 60;
+
+  if (init.mode === 'tranzak' && init.payment_url) {
+    try { sessionStorage.setItem('balart_tranzak_pending', JSON.stringify({ ticket_code:init.ticket_code, phone:phone, seconds:activeCallSeconds })); } catch (e) {}
+    window.location.assign(init.payment_url);
+    return new Promise(function(){ });
+  }
+
+  sandboxPendingPayment = { init:init, phone:phone, operator:operator, plan:plan, resolve:null, reject:null };
+  qs('#sandboxProviderBadge').textContent = operator === 'moncash' ? '🟣 MonCash · Checkout Sandbox' : '🔵 NatCash · Checkout Sandbox';
+  qs('#sandboxAmount').textContent = plan.price + ' HTG';
+  qs('#sandboxPhone').textContent = phone;
+  qs('#sandboxTicket').textContent = init.ticket_code;
+  qs('#sandboxPaymentError').hidden = true;
+  qs('#sandboxValidateBtn').disabled = false;
+  qs('#sandboxValidateBtn').textContent = 'Valider le paiement';
+  qs('#paymentModal').hidden = true;
+  qs('#sandboxPaymentModal').hidden = false;
+  return { sandbox:true, ticket:{ticket_code:init.ticket_code,remaining_seconds:activeCallSeconds} };
+}
+function closeSandboxPaymentModal() {
+  qs('#sandboxPaymentModal').hidden = true;
+  if (sandboxPendingPayment) {
+    sandboxPendingPayment.reject(new Error('Paiement Sandbox annulé'));
+    sandboxPendingPayment = null;
+  }
+}
+
+async function validateSandboxPayment() {
+  if (!sandboxPendingPayment) return;
+  var pending = sandboxPendingPayment;
+  var btn = qs('#sandboxValidateBtn');
+  var error = qs('#sandboxPaymentError');
+  btn.disabled = true;
+  btn.textContent = 'Validation en cours…';
+  error.hidden = true;
+  try {
+    var confirm = await api('/api/payment/confirm', {
+      method:'POST', body:JSON.stringify({ticket_code:pending.init.ticket_code, payment_signature:pending.init.payment_signature})
+    });
+    if (!confirm.confirmed) throw new Error('Confirmation de paiement échouée');
+    sandboxPendingPayment = null;
+    qs('#sandboxPaymentModal').hidden = true;
+    qs('#callRoom').hidden = false;
+    qs('#callRoomTimer').textContent = formatCallSeconds(confirm.ticket.remaining_seconds);
+    openCallRoom(confirm.ticket.ticket_code, confirm.ticket.remaining_seconds, false);
+    if (typeof pending.resolve === 'function') pending.resolve(confirm);
+  } catch (err) {
+    error.textContent = err.message || 'Paiement impossible';
+    error.hidden = false;
+    btn.disabled = false;
+    btn.textContent = 'Valider le paiement';
+  }
+}
+document.addEventListener('submit', function(event){
+  var form = event.target;
+  if (form && (form.id === 'authForm' || form.id === 'agentLoginForm' || form.id === 'callChatForm' || form.id === 'contactForm')) event.preventDefault();
+}, true);
+
+function formatCallSeconds(seconds) {
+  var value = Math.max(0, Math.floor(Number(seconds) || 0));
+  return String(Math.floor(value / 60)).padStart(2,'0') + ':' + String(value % 60).padStart(2,'0');
+}
+
+function openCallRoom(ticketCode, seconds, agentMode) {
+  activeTicketCode = ticketCode;
+  activeCallSeconds = Number(seconds) || 0;
+  callRoomOpen = true;
+  qs('#callRoom').hidden = false;
+  qs('#callRoomTicket').textContent = 'Ticket ' + ticketCode;
+  qs('#callRoomStatus').textContent = agentMode ? 'Appel agent prêt' : 'Connexion à votre conseiller…';
+  qs('#callRoomTimer').textContent = formatCallSeconds(activeCallSeconds);
+  if (callInterval) clearInterval(callInterval);
+  callInterval = setInterval(function(){
+    activeCallSeconds = Math.max(0, activeCallSeconds - 1);
+    qs('#callRoomTimer').textContent = formatCallSeconds(activeCallSeconds);
+    if (typeof wsCallSend === 'function') wsCallSend({type:'call:seconds',ticketCode:ticketCode,remainingSeconds:activeCallSeconds});
+  }, 1000);
+  if (typeof connectCallWebSocket === 'function') connectCallWebSocket();
+  if (typeof wsCallSend === 'function') wsCallSend({type:'call:accept',ticketCode:ticketCode,remainingSeconds:activeCallSeconds});
+}
+
+/* Compatibilité complète des contrôles publics et privés */
+function initGlobalClickDelegation() {
+  document.addEventListener('click', function(event) {
+    var target = event.target.closest('button,a,[data-action],[data-scroll-to],[data-navigate]');
+    if (!target) return;
+
+    var action = target.dataset.action;
+    if (action === 'call-agent') {
+      event.preventDefault();
+      openPaymentModal('standard');
+    } else if (action === 'choose-plan') {
+      event.preventDefault();
+      openPaymentModal(target.dataset.plan || 'standard');
+    } else if (action === 'open-payment') {
+      event.preventDefault();
+      openPaymentModal('standard');
+    }
+
+    var scrollTo = target.dataset.scrollTo;
+    if (scrollTo) {
+      event.preventDefault();
+      var section = qs(scrollTo);
+      if (section) section.scrollIntoView({behavior:'smooth',block:'start'});
+    }
+
+    var navigate = target.dataset.navigate;
+    if (navigate) {
+      event.preventDefault();
+      switchView(navigate);
+      window.scrollTo({top:0,behavior:'smooth'});
+    }
+
+    if (target.id === 'btnCallNow') openPaymentModal('standard');
+  }, true);
+}
+
+function preventPaymentFormReload() {
+  var paymentForm = qs('#paymentModal form');
+  if (paymentForm) paymentForm.addEventListener('submit', function(event){ event.preventDefault(); });
+}
+
+function initAgentLoginForm() {
+  var form = qs('#agentLoginForm');
+  if (!form) return;
+  form.addEventListener('submit', function(event) {
+    event.preventDefault();
+    var handle = qs('#agentLoginId').value.trim();
+    var password = qs('#agentLoginPassword').value;
+    qs('#authHandle').value = handle;
+    qs('#authPassword').value = password;
+    authMode = 'login';
+    handleAuthSubmit(event);
+  });
+}
+
+function appendCallChatMessage(handle, text, mine) {
+  var box = qs('#callChatMessages');
+  if (!box) return;
+  var message = document.createElement('div');
+  message.className = 'call-chat-message' + (mine ? ' mine' : '');
+  message.textContent = handle + ' : ' + text;
+  box.appendChild(message);
+  box.scrollTop = box.scrollHeight;
+}
+
+function endCallRoom(reason) {
+  if (callInterval) { clearInterval(callInterval); callInterval = null; }
+  callRoomOpen = false;
+  var room = qs('#callRoom');
+  if (room) room.hidden = true;
+  if (activeTicketCode) wsCallSend({type:'call:hangup',ticketCode:activeTicketCode,remainingSeconds:activeCallSeconds});
+  if (peerConnection) { peerConnection.close(); peerConnection = null; }
+  if (localMediaStream) localMediaStream.getTracks().forEach(function(track){ track.stop(); });
+  localMediaStream = null;
+  activeTicketCode = null;
+  toast(reason === 'remote' ? 'Le conseiller a terminé l’appel.' : 'Appel terminé.', reason === 'remote' ? 'danger' : 'success');
+}
+
+function announceCallEnded(message) { toast(message, 'success'); }
+function ringNewAgentCall() { var badge=qs('#agentRingBadge'); if(badge) badge.hidden=false; }
+
+function loadFinanceStats() {
+  if (!currentUser || currentUser.role !== 'superadmin') return;
+  api('/api/admin/finance-stats').then(function(stats){
+    var dashboard=qs('#financeDashboard');
+    if(dashboard) dashboard.hidden=false;
+    if(qs('#kpiMonCash')) qs('#kpiMonCash').textContent=(stats.revenue_moncash||0).toFixed(2)+' HTG';
+    if(qs('#kpiNatCash')) qs('#kpiNatCash').textContent=(stats.revenue_natcash||0).toFixed(2)+' HTG';
+    if(qs('#kpiActiveMinutes')) qs('#kpiActiveMinutes').textContent=(stats.active_minutes||0)+' min';
+  }).catch(function(){ });
+}
+
+function refreshPrivateViews() {
+  var topbar = qs('#topBar');
+  if (topbar) topbar.classList.toggle('is-authenticated', !!currentUser);
+  var pills = qsa('.moncash-pill,.user-pill,#logoutBtn');
+  pills.forEach(function(el){ el.hidden = !currentUser; el.classList.toggle('is-authenticated', !!currentUser); });
+  var agentView=qs('#view-agent');
+  var adminView=qs('#view-admin');
+  if(agentView) agentView.hidden = !(currentUser && (currentUser.role==='superadmin'||currentUser.role==='teacher'));
+  if(adminView) adminView.hidden = !(currentUser && currentUser.role==='superadmin');
+}
+
+if (document.readyState === 'loading') {
+  document.addEventListener('DOMContentLoaded', bootstrap, { once: true });
+} else {
+  bootstrap();
 }
