@@ -7,6 +7,12 @@
         "complete": true,
         "naturalWidth": 1672,
         "naturalHeight": 941
+      },
+      {
+        "src": "/assets/academy-live.jpg",
+        "complete": true,
+        "naturalWidth": 1600,
+        "naturalHeight": 2400
       }
     ],
     "brokenImgs": [],
@@ -21,54 +27,54 @@
         "selector": ".hero-grid",
         "top": 100,
         "width": 1232,
-        "height": 2083
+        "height": 620
       },
       {
         "selector": "#agents",
-        "top": 2267,
+        "top": 804,
         "width": 1232,
         "height": 729
       },
       {
         "selector": "#solutions",
-        "top": 2996,
+        "top": 1533,
         "width": 1232,
         "height": 471
       },
       {
         "selector": ".plans-section",
-        "top": 3832,
+        "top": 2369,
         "width": 1232,
         "height": 356
       },
       {
         "selector": ".guarantees-section",
-        "top": 4242,
+        "top": 2779,
         "width": 1232,
         "height": 310
       },
       {
         "selector": ".home-academy-section",
-        "top": 4552,
+        "top": 3089,
         "width": 1232,
-        "height": 268
+        "height": 2651
       },
       {
         "selector": ".operations-band",
-        "top": 4820,
+        "top": 5740,
         "width": 1232,
         "height": 103
       },
       {
         "selector": ".faq-section",
-        "top": 4923,
+        "top": 5843,
         "width": 1232,
         "height": 175
       },
       {
         "selector": ".site-footer",
-        "top": 5333,
-        "width": 1280,
+        "top": 6253,
+        "width": 1240,
         "height": 558
       }
     ],
@@ -107,6 +113,12 @@
         "complete": true,
         "naturalWidth": 1672,
         "naturalHeight": 941
+      },
+      {
+        "src": "/assets/academy-live.jpg",
+        "complete": true,
+        "naturalWidth": 1600,
+        "naturalHeight": 2400
       }
     ],
     "brokenImgs": [],
@@ -119,55 +131,55 @@
     "sections": [
       {
         "selector": ".hero-grid",
-        "top": 100,
-        "width": 327,
-        "height": 2253
+        "top": 76,
+        "width": 375,
+        "height": 952
       },
       {
         "selector": "#agents",
-        "top": 2437,
-        "width": 327,
+        "top": 1112,
+        "width": 375,
         "height": 802
       },
       {
         "selector": "#solutions",
-        "top": 3239,
-        "width": 327,
-        "height": 527
+        "top": 1914,
+        "width": 375,
+        "height": 485
       },
       {
         "selector": ".plans-section",
-        "top": 4173,
-        "width": 327,
-        "height": 926
+        "top": 2785,
+        "width": 375,
+        "height": 902
       },
       {
         "selector": ".guarantees-section",
-        "top": 5154,
-        "width": 327,
-        "height": 836
+        "top": 3741,
+        "width": 375,
+        "height": 768
       },
       {
         "selector": ".home-academy-section",
-        "top": 5990,
-        "width": 327,
-        "height": 340
+        "top": 4510,
+        "width": 375,
+        "height": 683
       },
       {
         "selector": ".operations-band",
-        "top": 6330,
-        "width": 327,
-        "height": 196
+        "top": 5193,
+        "width": 375,
+        "height": 175
       },
       {
         "selector": ".faq-section",
-        "top": 6526,
-        "width": 327,
-        "height": 183
+        "top": 5367,
+        "width": 375,
+        "height": 162
       },
       {
         "selector": ".site-footer",
-        "top": 6975,
+        "top": 5755,
         "width": 375,
         "height": 664
       }

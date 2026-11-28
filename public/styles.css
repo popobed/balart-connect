@@ -329,9 +329,49 @@ button.ghost.small { padding: 5px 11px; font-size: .76rem; border-radius: 999px;
 @media (max-width:900px){ .call-room{ inset:70px 8px 8px; } .call-room-grid{ grid-template-columns:1fr; } .call-chat-panel{ max-height:220px; } #localVideo{ width:130px; } }
 
 @media (max-width: 900px) {
-  .app-shell { padding-top: 108px; }
-  .fintech-hero { grid-template-columns: 1fr; padding: 36px 24px; }
-  .plans-grid, .guarantees-grid { grid-template-columns: 1fr; }
+  .app-shell { width: 100%; padding: 76px 0 48px; }
+  .hero-grid {
+    width: 100%;
+    border-left: 0;
+    border-right: 0;
+    border-radius: 0;
+    height: auto;
+    min-height: 620px;
+    grid-template-columns: 1fr;
+    gap: 18px;
+    padding: 26px 16px 18px;
+  }
+  .plans-grid,
+  .guarantees-grid,
+  .home-agents-grid,
+  .expertise-grid,
+  .team-grid,
+  .contact-departments,
+  .contact-hq-grid,
+  .footer-main,
+  .academy-media,
+  .academy-sessions { grid-template-columns: minmax(0, 1fr) !important; }
+  .plan-card,
+  .guarantee-card,
+  .agent-card,
+  .expertise-card,
+  .team-member,
+  .contact-department,
+  .contact-form,
+  .hq-panel,
+  .academy-photo-frame,
+  .academy-sessions { width: 100%; max-width: 100%; min-width: 0; }
+  .plan-card,
+  .guarantee-card { padding: 20px 16px; }
+  .plan-card h3,
+  .plan-card p,
+  .plan-card .plan-price,
+  .guarantee-card h3,
+  .guarantee-card p { width: 100%; min-width: 0; overflow-wrap: anywhere; }
+  .academy-photo-frame img { width: 100%; height: auto; max-height: 360px; object-fit: cover; }
+}
+@media (min-width: 901px) {
+  .hero-copy h1 { max-width: 560px; font-size: clamp(2.35rem, 3.7vw, 3.8rem); }
 }
 @media (max-width: 560px) {
   .live-agent-row { grid-template-columns: 42px minmax(0,1fr); }
@@ -439,3 +479,150 @@ canvas#bg-3d-canvas { opacity: .08; filter: saturate(.8); }
 /* ==========================================================================
    END OF STYLES
    ========================================================================== */
+
+/* ===== Hero restored: man foreground, no women/video banner ===== */
+body,
+.app-shell,
+.home-landing,
+#view-home {
+  background: #050507;
+}
+
+.hero-grid {
+  width: 100%;
+  min-height: 520px;
+  height: min(620px, calc(100vh - 96px));
+  margin: 0;
+  padding: 48px 42px 40px;
+  display: grid;
+  grid-template-columns: minmax(0, 1.02fr) minmax(400px, 0.98fr);
+  gap: 28px;
+  align-items: center;
+  border: 1px solid rgba(255,255,255,.055);
+  border-radius: 16px;
+  background:
+    linear-gradient(rgba(255,255,255,.025) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(255,255,255,.025) 1px, transparent 1px),
+    #050507;
+  background-size: 32px 32px;
+  overflow: hidden;
+}
+
+.hero-video-backdrop,
+.hero-video-overlay { display: none !important; }
+
+.hero-copy { position: relative; z-index: 3; max-width: 560px; }
+.hero-eyebrow { margin-bottom: 18px; color: #a78bfa; }
+.hero-copy h1 { font-size: clamp(2.25rem, 4.6vw, 4.7rem); line-height: 1.02; }
+.hero-copy h1 span { color: #a78bfa; }
+.hero-lead { max-width: 580px; color: #c4c5d0; line-height: 1.65; }
+.hero-cta-row { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+
+.hero-agent-frame {
+  position: relative;
+  width: 100%;
+  height: 430px;
+  margin: 0;
+  border: 1px solid rgba(255,255,255,.09);
+  border-radius: 14px;
+  background: #08090d;
+  overflow: hidden;
+  z-index: 2;
+}
+.hero-agent-frame img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: 58% center;
+}
+.hero-agent-verified { position: absolute; top: 12px; left: 12px; z-index: 3; }
+.hero-agent-caption { position: absolute; left: 18px; bottom: 16px; z-index: 3; }
+.hero-float-card { z-index: 4; }
+
+.metrics-strip,
+.home-agents-section,
+.expertise-section,
+.plans-section,
+.guarantees-section,
+.home-academy-section,
+.operations-band,
+.faq-section,
+.team-grid,
+.contact-departments,
+.contact-hq-grid,
+.site-footer,
+.prefooter-banner {
+  width: 100%;
+  max-width: 1240px;
+  margin-left: auto;
+  margin-right: auto;
+}
+
+.metrics-strip,
+.home-agents-grid,
+.expertise-grid,
+.plans-grid,
+.guarantees-grid,
+.team-grid,
+.contact-departments,
+.contact-hq-grid,
+.footer-main {
+  min-width: 0;
+}
+
+#moncashPill[hidden],
+#userPill[hidden],
+#logoutBtn[hidden] { display: none !important; }
+
+@media (max-width: 900px) {
+  .app-shell { width: 100%; padding: 76px 0 48px; }
+  .hero-grid {
+    width: 100%;
+    border-left: 0;
+    border-right: 0;
+    border-radius: 0;
+    height: auto;
+    min-height: 620px;
+    grid-template-columns: 1fr;
+    gap: 18px;
+    padding: 26px 16px 18px;
+  }
+  .plans-grid,
+  .guarantees-grid,
+  .home-agents-grid,
+  .expertise-grid,
+  .team-grid,
+  .contact-departments,
+  .contact-hq-grid,
+  .footer-main,
+  .academy-media,
+  .academy-sessions { grid-template-columns: minmax(0, 1fr) !important; }
+  .plan-card,
+  .guarantee-card,
+  .agent-card,
+  .expertise-card,
+  .team-member,
+  .contact-department,
+  .contact-form,
+  .hq-panel,
+  .academy-photo-frame,
+  .academy-sessions { width: 100%; max-width: 100%; min-width: 0; }
+  .plan-card,
+  .guarantee-card { padding: 20px 16px; }
+  .plan-card h3,
+  .plan-card p,
+  .plan-card .plan-price,
+  .guarantee-card h3,
+  .guarantee-card p { width: 100%; min-width: 0; overflow-wrap: anywhere; }
+  .academy-photo-frame img { width: 100%; height: auto; max-height: 360px; object-fit: cover; }
+}
+@media (min-width: 901px) {
+  .hero-copy h1 { max-width: 560px; font-size: clamp(2.35rem, 3.7vw, 3.8rem); }
+}
+@media (max-width: 560px) {
+  .live-agent-row { grid-template-columns: 42px minmax(0,1fr); }
+  .live-agent-status, .live-agent-price, .live-agent-call { grid-column: 2; }
+  .live-agent-call { justify-self: start; }
+  .payment-plan-selector, .payment-providers { grid-template-columns: 1fr; }
+}
