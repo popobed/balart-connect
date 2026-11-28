@@ -261,6 +261,27 @@
         <button type="button" class="hero-sub-btn" id="checkBalanceBtn" style="width:100%;margin-top:10px;">Vérifier mon solde</button>
         <div id="agentCallsList" class="agent-calls-list"></div>
       </div>
+
+      <section id="financeDashboard" class="finance-dashboard" hidden>
+        <div class="finance-dashboard-header">
+          <div>
+            <span class="finance-kicker">SUPERADMIN · MÉTRiques LIVE</span>
+            <h3>Tableau de Bord Financier &amp; Métriques Live</h3>
+          </div>
+          <button type="button" class="hero-sub-btn" id="refreshFinanceBtn">Actualiser en direct</button>
+        </div>
+        <div class="finance-kpi-grid">
+          <article class="finance-kpi-card"><span>Revenus MonCash HTG</span><strong id="kpiMonCash">0.00 HTG</strong></article>
+          <article class="finance-kpi-card"><span>Revenus NatCash HTG</span><strong id="kpiNatCash">0.00 HTG</strong></article>
+          <article class="finance-kpi-card"><span>Minutes Actives</span><strong id="kpiActiveMinutes">0 min</strong></article>
+          <article class="finance-kpi-card"><span>Taux de reprise</span><strong id="kpiReplayRate">0%</strong></article>
+        </div>
+        <div class="finance-tickets">
+          <h4>Tickets récents</h4>
+          <div id="financeRecentTickets" class="finance-recent-list"></div>
+        </div>
+        <small id="financeUpdatedAt" class="finance-updated"></small>
+      </section>
     </section>
 
     <section id="view-language" class="view"></section>

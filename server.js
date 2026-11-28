@@ -651,3 +651,76 @@ app.get('/api/tickets/balance/:phone', async (req, res) => {
     res.status(500).json({ error: err.message });
   }
 });
+
+// ===========================================================================
+// API — ADMIN : STATISTIQUES FINANCIÈRES (SuperAdmin, Teacher)
+// ===========================================================================
+app.get('/api/admin/finance-stats', async (req, res) => {
+  try {
+    if (!req.user || !['superadmin', 'teacher'].includes(req.user.role)) {
+      return res.status(403).json({ error: 'Accès refusé' });
+    }
+
+    const revenueRows = await all(`
+      SELECT operator, COALESCE(SUM(amount_htg), 0) AS revenue_htg
+      FROM call_tickets
+      WHERE status IN ('paid', 'active', 'completed')
+      GROUP BY operator
+    `);
+    const totals = await get(`
+      SELECT
+        COALESCE(SUM(total_seconds), 0) AS total_seconds,
+        COALESCE(SUM(total_seconds - remaining_seconds), 0) AS consumed_seconds,
+        COALESCE(SUM(remaining_seconds), 0) AS reserve_seconds,
+        COUNT(*) AS ticket_count
+      FROM call_tickets
+    `);
+    const recentTickets = await all(`
+      SELECT ticket_code, client_phone, operator, amount_htg, total_seconds,
+             remaining_seconds, status, created_at, updated_at
+      FROM call_tickets
+      ORDER BY id DESC
+      LIMIT 12
+    `);
+    const calls = await all(`
+      SELECT status, COUNT(*) AS count
+      FROM language_calls
+      GROUP BY status
+    `);
+    const advisors = await all(`
+      SELECT handle, role, moncash_balance
+      FROM users
+      WHERE role IN ('superadmin', 'teacher')
+      ORDER BY handle ASC
+    `);
+
+    const revenues = { moncash: 0, natcash: 0 };
+    revenueRows.forEach((row) => {
+      if (row.operator === 'moncash') revenues.moncash = Number(row.revenue_htg) || 0;
+      if (row.operator === 'natcash') revenues.natcash = Number(row.revenue_htg) || 0;
+    });
+
+    const callStatus = {};
+    calls.forEach((row) => { callStatus[row.status] = Number(row.count) || 0; });
+    const totalSeconds = Number(totals.total_seconds) || 0;
+    const consumedSeconds = Math.max(0, Number(totals.consumed_seconds) || 0);
+    const reserveSeconds = Math.max(0, Number(totals.reserve_seconds) || 0);
+
+    res.json({
+      revenue: { moncash_htg: revenues.moncash, natcash_htg: revenues.natcash, total_htg: revenues.moncash + revenues.natcash },
+      minutes: {
+        sold: Math.ceil(totalSeconds / 60),
+        consumed: Math.floor(consumedSeconds / 60),
+        reserve: Math.ceil(reserveSeconds / 60),
+        ticket_count: Number(totals.ticket_count) || 0,
+      },
+      replay_rate: totalSeconds > 0 ? Number((reserveSeconds / totalSeconds * 100).toFixed(2)) : 0,
+      recent_tickets: recentTickets,
+      call_status: callStatus,
+      advisors,
+      updated_at: new Date().toISOString(),
+    });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});

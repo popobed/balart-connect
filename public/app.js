@@ -335,6 +335,7 @@ function renderAgentView() {
     if (welcome) welcome.textContent = 'Connectez-vous pour accéder à votre console d’agent.';
   }
   loadAndRenderAgentCalls();
+  loadFinanceStats();
 }
 /* ---------- Call Console ---------- */
 function startCall(plan) {
@@ -704,6 +705,7 @@ function initGlobalClickDelegation() {
       }
       return;
     }
+    if (button.id === 'refreshFinanceBtn') { loadFinanceStats(); return; }
   });
 }
 
@@ -711,4 +713,30 @@ if (document.readyState === 'loading') {
   document.addEventListener('DOMContentLoaded', bootstrap);
 } else {
   bootstrap();
+}
+
+async function loadFinanceStats() {
+  var dashboard = qs('#financeDashboard');
+  if (!dashboard || !currentUser || !['superadmin', 'teacher'].includes(currentUser.role)) {
+    if (dashboard) dashboard.hidden = true;
+    return;
+  }
+  dashboard.hidden = false;
+  try {
+    var data = await api('/api/admin/finance-stats', { method: 'GET' });
+    qs('#kpiMonCash').textContent = Number(data.revenue.moncash_htg).toFixed(2) + ' HTG';
+    qs('#kpiNatCash').textContent = Number(data.revenue.natcash_htg).toFixed(2) + ' HTG';
+    qs('#kpiActiveMinutes').textContent = data.minutes.reserve + ' min';
+    qs('#kpiReplayRate').textContent = data.replay_rate + '%';
+    qs('#financeUpdatedAt').textContent = 'Dernière actualisation : ' + new Date(data.updated_at).toLocaleString();
+
+    var list = qs('#financeRecentTickets');
+    list.innerHTML = data.recent_tickets.length
+      ? data.recent_tickets.map(function(ticket){
+          return '<div class="finance-ticket-row"><div><strong>' + esc(ticket.ticket_code) + '</strong><small>' + esc(ticket.operator) + ' · ' + esc(ticket.status) + '</small></div><b>' + Number(ticket.amount_htg).toFixed(2) + ' HTG</b></div>';
+        }).join('')
+      : '<div class="empty-state">Aucun ticket récent.</div>';
+  } catch (error) {
+    toast(error.message || 'Chargement financier impossible', 'danger');
+  }
 }
