@@ -1,0 +1,157 @@
+{
+  "protocol_version": 1,
+  "transport": {
+    "name": "NDJSON",
+    "encoding": "UTF-8",
+    "framing": "One flat JSON object per line, terminated by LF",
+    "binary_frame": {
+      "status": "reserved",
+      "alignment_bytes": 64,
+      "note": "Version 1 implements NDJSON only; no binary frame is accepted."
+    },
+    "constraints": {
+      "integer_encoding": "JSON integer tokens only; monetary values are signed int64 minor units",
+      "string_encoding": "ASCII, unescaped strings",
+      "response_order": "Stable field order per operation",
+      "errors": "Deterministic {\"ok\":false,\"error_code\":\"...\"} response; state remains unchanged"
+    }
+  },
+  "units": {
+    "money": "micro-HTG",
+    "money_scale": 1000000,
+    "time": "whole seconds",
+    "commission": "basis points; 10000 basis points = 100 percent",
+    "rounding": "Per-session fractional minor-unit remainder is carried forward; commission rounds down"
+  },
+  "capacities": {
+    "accounts": 256,
+    "agents": 256,
+    "sessions": 256,
+    "unique_ledger_events": 256,
+    "languages": ["FR", "EN", "HT", "ES"],
+    "specialty_ids": "0..15"
+  },
+  "operations": {
+    "engine.init": {
+      "request": {"op": "engine.init"},
+      "response": {
+        "ok": true,
+        "op": "engine.init",
+        "protocol_version": 1,
+        "money_unit": "micro-HTG",
+        "capacities": {
+          "accounts": 256,
+          "agents": 256,
+          "sessions": 256,
+          "unique_ledger_events": 256
+        }
+      },
+      "semantics": "Reports the fixed, zero-allocation arena initialized at process startup; it does not reset live state."
+    },
+    "ledger.credit_package": {
+      "request": {
+        "op": "ledger.credit_package",
+        "event_id": "integer 0..255, unique for the process lifetime",
+        "account_id": "integer 0..255",
+        "amount_minor": "positive int64 micro-HTG amount",
+        "provider": "moncash | tranzak | natcash"
+      },
+      "response": {
+        "ok": true,
+        "op": "ledger.credit_package",
+        "event_id": "integer",
+        "account_id": "integer",
+        "amount_minor": "int64",
+        "balance_minor": "int64",
+        "leaf_hash": "64 lowercase hexadecimal characters",
+        "audit_root": "64 lowercase hexadecimal characters"
+      },
+      "semantics": "Credits an already-authorized package amount exactly as supplied; provider authorization and payment settlement remain the caller's responsibility."
+    },
+    "session.tick": {
+      "request": {
+        "op": "session.tick",
+        "event_id": "integer 0..255, unique for the process lifetime",
+        "session_id": "integer 0..255",
+        "account_id": "integer 0..255",
+        "agent_id": "integer 0..255, previously selected by agent.dispatch_o1",
+        "elapsed_seconds": "integer 1..86400",
+        "rate_minor_per_minute": "non-negative int64 micro-HTG",
+        "commission_bps": "integer 0..10000"
+      },
+      "response": {
+        "ok": true,
+        "op": "session.tick",
+        "event_id": "integer",
+        "session_id": "integer",
+        "charged_minor": "int64",
+        "commission_minor": "int64",
+        "agent_credit_minor": "int64",
+        "client_balance_minor": "int64",
+        "agent_balance_minor": "int64",
+        "session_remainder": "integer 0..59",
+        "leaf_hash": "64 lowercase hexadecimal characters",
+        "audit_root": "64 lowercase hexadecimal characters"
+      },
+      "semantics": "One serialized all-or-nothing state transition. Client charge uses (rate * elapsed_seconds + carried_remainder) / 60; insufficient funds or any overflow leaves all state unchanged."
+    },
+    "agent.dispatch_o1": {
+      "request": {
+        "op": "agent.dispatch_o1",
+        "action": "available | next",
+        "agent_id": "integer 0..255; required for available",
+        "language": "FR | EN | HT | ES",
+        "specialty_id": "integer 0..15"
+      },
+      "available_response": {
+        "ok": true,
+        "op": "agent.dispatch_o1",
+        "action": "available",
+        "agent_id": "integer",
+        "status": "queued"
+      },
+      "next_response": {
+        "ok": true,
+        "op": "agent.dispatch_o1",
+        "action": "next",
+        "agent_id": "integer",
+        "status": "assigned"
+      },
+      "semantics": "Each language/specialty pair has a fixed-capacity FIFO with O(1) enqueue/dequeue. A next request with no waiting agent returns NO_AGENT_AVAILABLE."
+    },
+    "ledger.audit_root": {
+      "request": {"op": "ledger.audit_root"},
+      "response": {
+        "ok": true,
+        "op": "ledger.audit_root",
+        "event_count": "integer 0..256",
+        "last_leaf_hash": "64 lowercase hexadecimal characters",
+        "audit_root": "64 lowercase hexadecimal characters"
+      },
+      "semantics": "Exports the current Merkle root for asynchronous reconciliation. The empty ledger root is SHA-256 of the empty byte string."
+    }
+  },
+  "sealing": {
+    "leaf": "SHA256(previous_leaf_hash_bytes || canonical_ascii_transaction_payload)",
+    "tree": "Binary Merkle tree over leaf hashes; parent = SHA256(left || right), duplicating the final node at an odd-width level",
+    "canonical_payloads": [
+      "credit|event_id|account_id|amount_minor|provider",
+      "tick|event_id|session_id|account_id|agent_id|elapsed_seconds|rate_minor_per_minute|commission_bps|charged_minor|commission_minor|agent_credit_minor|next_remainder"
+    ],
+    "persistence": "The engine does not write to Turso/SQLite. The caller persists sealed events and uses ledger.audit_root for reconciliation."
+  },
+  "error_codes": [
+    "INVALID_JSON",
+    "INVALID_REQUEST",
+    "INVALID_VALUE",
+    "UNKNOWN_OPERATION",
+    "ARENA_FULL",
+    "EVENT_REPLAY",
+    "INSUFFICIENT_FUNDS",
+    "OVERFLOW",
+    "NO_AGENT_AVAILABLE",
+    "ACCOUNT_STATE",
+    "AGENT_STATE",
+    "SESSION_STATE"
+  ]
+}

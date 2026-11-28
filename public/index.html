@@ -85,6 +85,10 @@
       </div>
     </div>
     <div class="topbar-center">
+      <div id="wsStatusPill" class="ws-status-pill connecting" aria-live="polite">
+        <span class="ws-pulse"></span>
+        <span id="wsStatusText">● Agents en ligne</span>
+      </div>
       <nav id="mainNav" class="main-nav nav-links" aria-label="Navigation principale"></nav>
     </div>
     <div class="topbar-right">
@@ -109,30 +113,30 @@
   <main id="app" class="app-shell">
     <section id="view-home" class="view active home-landing">
       <div class="hero-grid">
-        <video class="hero-video-backdrop" autoplay muted loop playsinline poster="/assets/hero-poster.jpg" aria-hidden="true">
-          <source src="/assets/hero-callcenter.mp4" type="video/mp4" />
-        </video>
-        <div class="hero-video-overlay" aria-hidden="true"></div>
         <div class="hero-copy">
           <div class="hero-eyebrow">BAL'ART CONNECT <span class="hero-eyebrow-divider">/</span> RÉSEAU BPO HAÏTIEN</div>
           <h1>La voix de votre entreprise,<br /><span>disponible à la seconde.</span></h1>
           <p class="hero-lead">Un réseau d'agents BPO et d'interprètes vérifiés, disponible 24/7. Lancez votre service avec paiement instantané MonCash ou NatCash.</p>
           <div class="hero-cta-row">
             <button type="button" class="btn-call-primary" id="btnCallNow">Parler à un agent libre</button>
-            <button type="button" class="hero-sub-btn" data-navigate="language">Découvrir nos solutions <span aria-hidden="true">→</span></button>
+            <button type="button" class="hero-sub-btn" data-scroll-to="#solutions">Découvrir nos solutions <span aria-hidden="true">→</span></button>
           </div>
         </div>
 
         <figure class="hero-agent-frame">
-          <img src="/assets/agent-balart-hero.png" alt="Agent de centre d’appels souriant, portant un casque avec micro dans un bureau" fetchpriority="high" />
-          <figcaption>
+          <div class="hero-agent-photo">
+            <img src="/assets/agent-balart-hero.png" alt="Agent de centre d’appels souriant, portant un casque avec micro dans un bureau" fetchpriority="high" />
             <span class="hero-agent-verified"><i aria-hidden="true">✓</i> Réseau vérifié · FR / EN / HT / ES</span>
-            <span class="hero-agent-caption"><small>VISUEL REPRÉSENTATIF · SUPPORT CLIENT · BPO</small><strong>Une écoute humaine,<br />sans frontières.</strong></span>
+          </div>
+          <figcaption class="hero-agent-details">
+            <span class="hero-agent-caption"><small>VISUEL REPRÉSENTATIF · SUPPORT CLIENT · BPO</small><strong>Une écoute humaine, sans frontières.</strong></span>
+            <div class="hero-float-stack">
+              <div class="hero-float-card hero-float-response"><span class="float-signal">&lt; 10s</span><span><strong>Temps de réponse</strong><small>Prise en charge rapide</small></span></div>
+              <div class="hero-float-card hero-float-payment"><span class="float-check">✓</span><span><strong>MonCash / NatCash</strong><small>Paiement vérifié</small></span></div>
+            </div>
           </figcaption>
         </figure>
         <div class="hero-float-card hero-float-session"><span class="float-indicator"></span><span><strong>Session Active</strong><small>FR / EN / HT</small></span></div>
-        <div class="hero-float-card hero-float-response"><span class="float-signal">&lt; 10s</span><span><strong>Temps de réponse</strong><small>Prise en charge rapide</small></span></div>
-        <div class="hero-float-card hero-float-payment"><span class="float-check">✓</span><span><strong>MonCash / NatCash</strong><small>Paiement vérifié</small></span></div>
       </div>
 
       <section class="metrics-strip" aria-label="Indicateurs de service">
@@ -142,15 +146,15 @@
         <div><strong>100 %</strong><span>Évaluations vérifiées</span></div>
       </section>
 
-      <section class="home-agents-section" aria-labelledby="homeAgentsTitle">
+      <section id="agents" class="home-agents-section" aria-labelledby="homeAgentsTitle">
         <div class="section-heading">
           <div><span class="section-kicker">RENCONTREZ VOTRE ÉQUIPE</span><h2 id="homeAgentsTitle">Agents disponibles</h2><p>Choisissez un profil et démarrez votre consultation.</p></div>
-          <button type="button" class="text-link" data-navigate="language">Voir l'annuaire <span aria-hidden="true">↗</span></button>
+          <button type="button" class="text-link" data-scroll-to="#agents">Voir l'annuaire <span aria-hidden="true">↗</span></button>
         </div>
         <div id="homeAgentsList" class="home-agents-grid"></div>
       </section>
 
-      <section class="expertise-section" aria-labelledby="expertiseTitle">
+      <section class="expertise-section" id="solutions" aria-labelledby="expertiseTitle">
         <div class="section-heading"><div><span class="section-kicker">NOS PÔLES D'EXPERTISE</span><h2 id="expertiseTitle">Des solutions, à la mesure de vos échanges.</h2></div></div>
         <div id="expertiseGrid" class="expertise-grid"></div>
       </section>
@@ -354,6 +358,23 @@
         <button type="button" class="hero-sub-btn" id="checkBalanceBtn" style="width:100%;margin-top:10px;">Vérifier mon solde</button>
         <div id="agentCallsList" class="agent-calls-list"></div>
       </div>
+
+      <section id="financeDashboard" class="finance-dashboard" hidden>
+        <div class="finance-dashboard-header"><div><span class="finance-kicker">SUPERADMIN · MÉTRIQUES LIVE</span><h3>Tableau de Bord Financier &amp; Métriques Live</h3></div><button type="button" class="hero-sub-btn" id="refreshFinanceBtn">Actualiser en direct</button></div>
+        <div class="finance-kpi-grid">
+          <article class="finance-kpi-card"><span>Revenus MonCash HTG</span><strong id="kpiMonCash">0.00 HTG</strong></article>
+          <article class="finance-kpi-card"><span>Revenus NatCash HTG</span><strong id="kpiNatCash">0.00 HTG</strong></article>
+          <article class="finance-kpi-card"><span>Minutes Actives</span><strong id="kpiActiveMinutes">0 min</strong></article>
+          <article class="finance-kpi-card"><span>Taux de reprise</span><strong id="kpiReplayRate">0%</strong></article>
+        </div>
+        <div class="finance-tickets"><h4>Tickets récents</h4><div id="financeRecentTickets" class="finance-recent-list"></div></div>
+        <small id="financeUpdatedAt" class="finance-updated"></small>
+      </section>
+
+      <div id="agentRingBadge" class="agent-ringing-badge" hidden><span aria-hidden="true">●</span> Nouveau client payé — décrochez</div>
+      <span id="agentStatus" hidden></span><span id="agentWelcome" hidden></span>
+      <button id="btnAgentLogin" type="button" hidden></button><button id="btnAgentBack" type="button" hidden></button>
+      <button id="btnCallAdvisor" type="button" hidden></button><button id="btnViewPlans" type="button" hidden></button>
     </section>
 
     <section id="view-admin" class="view"></section>

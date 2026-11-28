@@ -1,46 +1,17 @@
 /* ---------- Home View ---------- */
 function renderHome() {
   renderLiveAgents();
-  renderExpertiseCards();
-  renderAcademySessions();
   renderPlans();
   checkSavedMinutes();
+  renderAcademySessions();
+  renderHomeAgentsAndSolutions();
 }
 function renderLiveAgents() {
   var count = qs('#agentsOnlineCount');
-  if (count) count.textContent = AGENTS.length + ' profils';
-  var list = qs('#homeAgentsList');
-  if (list) list.innerHTML = AGENTS.map(renderAgentCard).join('');
+  if (count) count.textContent = AGENTS.length + ' en ligne';
 }
 function renderPlans() {
   if (!qs('#plansGrid')) return;
-}
-function renderExpertiseCards() {
-  var grid = qs('#expertiseGrid');
-  if (!grid) return;
-  grid.innerHTML = EXPERTISE_SERVICES.map(function(service){
-    return '<button type="button" class="expertise-card" data-navigate="' + service.view + '">'
-      + '<span class="expertise-photo"><img class="' + (service.imageClass || '') + '" src="/assets/' + service.image + '" alt="' + esc(service.alt) + '" loading="lazy" /></span>'
-      + '<span class="expertise-card-body"><span class="expertise-category">' + esc(service.category) + '</span>'
-      + '<strong>' + esc(service.title) + '</strong><span class="expertise-description">' + esc(service.description) + '</span>'
-      + '<span class="expertise-arrow" aria-hidden="true">→</span></span></button>';
-  }).join('');
-}
-function renderAcademySessions() {
-  var preview = qs('#academySessionsPreview');
-  if (!preview) return;
-  fetch('/api/courses', {credentials:'same-origin'}).then(function(response){
-    if (!response.ok) throw new Error('Calendrier indisponible.');
-    return response.json();
-  }).then(function(courses){
-    var sessions = Array.isArray(courses) ? courses.slice(0, 2) : [];
-    preview.innerHTML = sessions.length ? sessions.map(function(course){
-      var isLive = Number(course.stream_live) === 1;
-      return '<div class="academy-session-row"><span class="academy-session-status' + (isLive ? ' is-live' : '') + '">' + (isLive ? 'EN DIRECT' : 'À VENIR') + '</span><strong>' + esc(course.title) + '</strong></div>';
-    }).join('') : '<p class="academy-session-empty">Aucune session planifiée pour le moment.</p>';
-  }).catch(function(){
-    preview.innerHTML = '<p class="academy-session-empty">Le calendrier est momentanément indisponible.</p>';
-  });
 }
 function checkSavedMinutes() {
   try {
@@ -53,17 +24,42 @@ function checkSavedMinutes() {
     }
   } catch (e) {}
 }
-function renderAgentCard(agent, index) {
-  var rating = '<span class="new-agent-badge">Nouvel Agent Vérifié</span>';
-  return '<article class="agent-card">'
-    + '<div class="agent-card-top"><span class="agent-avatar" aria-hidden="true">' + esc(agent.name.charAt(0)) + '</span>'
-    + '<div class="agent-card-identity"><strong>' + esc(agent.name) + '</strong><small>' + esc(agent.role) + '</small></div>'
-    + '<span class="agent-state pending"><i></i>À confirmer</span></div>'
-    + '<p class="agent-card-description">' + esc((agent.specialties || []).join(' · ')) + '</p>'
-    + '<div class="agent-card-meta"><span class="agent-languages">' + esc((agent.languages || []).join(' · ')) + '</span><span class="agent-price">' + esc(agent.price) + ' HTG/min</span></div>'
-    + '<div class="agent-card-meta"><span>' + rating + '</span><span class="agent-languages">Disponibilité à confirmer</span></div>'
-    + '<button type="button" class="btn-call-primary" data-action="call-agent" data-agent-index="' + index + '">Choisir un forfait</button></article>';
+function renderHomeAgentsAndSolutions() {
+  var agentsList = qs('#homeAgentsList');
+  if (agentsList) {
+    agentsList.innerHTML = AGENTS.map(function(agent, index){
+      return '<article class="agent-card" data-agent-index="' + index + '"><div class="agent-card-top"><div class="agent-avatar">' + esc(agent.name.charAt(0)) + '</div><div class="agent-card-identity"><strong>' + esc(agent.name) + '</strong><small>' + esc(agent.role) + '</small></div><span class="agent-state"><i></i>À confirmer</span></div><p class="agent-card-description">Conseil humain vérifié · français, créole et anglais.</p><div class="agent-card-meta"><span class="agent-languages">FR · HT · EN</span><strong class="agent-price">' + agent.price + ' HTG/min</strong></div><button type="button" class="btn-call-primary" data-agent-index="' + index + '" data-action="call-agent">Appeler</button></article>';
+    }).join('');
+  }
+  var expertise = qs('#expertiseGrid');
+  if (expertise) {
+    expertise.innerHTML = [
+      ['01 / RELATION CLIENT','Support Client','Accompagnement, résolution et fidélisation.'],
+      ['02 / INTERPRÉTATION','OPI / VRI','Interprétation professionnelle à la demande.'],
+      ['03 / FINTECH','Conseil & Paiement','MonCash, NatCash et suivi sécurisé.'],
+      ['04 / FORMATION','Bal\'Art Academy','Formation continue aux métiers BPO.']
+    ].map(function(item){ return '<article class="expertise-card"><span class="expertise-category">' + item[0] + '</span><strong>' + item[1] + '</strong><p>' + item[2] + '</p><span class="expertise-arrow">→</span></article>'; }).join('');
+  }
 }
+
+function renderAcademySessions() {
+  var preview = qs('#academySessionsPreview');
+  if (!preview) return;
+  fetch('/api/courses', {credentials:'same-origin'}).then(function(response){
+    if (!response.ok) throw new Error('Calendrier indisponible.');
+    return response.json();
+  }).then(function(courses){
+    var sessions = Array.isArray(courses) ? courses.slice(0, 2) : [];
+    preview.innerHTML = sessions.length ? sessions.map(function(course){
+      var isLive = Number(course.stream_live) === 1;
+      return '<div class="academy-session-row"><span class="academy-session-status' + (isLive ? ' is-live' : '') + '">'
+        + (isLive ? 'EN DIRECT' : 'À VENIR') + '</span><strong>' + esc(course.title) + '</strong></div>';
+    }).join('') : '<p class="academy-session-empty">Aucune session planifiée pour le moment.</p>';
+  }).catch(function(){
+    preview.innerHTML = '<p class="academy-session-empty">Le calendrier est momentanément indisponible.</p>';
+  });
+}
+
 function renderAgentDirectory() {
   var directory = qs('#agentDirectory');
   var languageFilter = qs('#agentLanguageFilter');
@@ -76,26 +72,43 @@ function renderAgentDirectory() {
       && (specialty === 'all' || agent.specialties.indexOf(specialty) !== -1);
   });
   var count = qs('#agentDirectoryCount');
-  if (count) count.textContent = matches.length + ' profil(s) · disponibilité non connectée';
-  directory.innerHTML = matches.length
-    ? matches.map(function(agent){ return renderAgentCard(agent, AGENTS.indexOf(agent)); }).join('')
-    : '<div class="empty-state">Aucun agent ne correspond à ces filtres.</div>';
+  if (count) count.textContent = matches.length + ' profil(s) · disponibilité à confirmer';
+  directory.innerHTML = matches.length ? matches.map(function(agent){
+    var index = AGENTS.indexOf(agent);
+    return '<article class="agent-card" data-agent-index="' + index + '"><div class="agent-card-top">'
+      + '<div class="agent-avatar">' + esc(agent.name.charAt(0)) + '</div><div class="agent-card-identity"><strong>'
+      + esc(agent.name) + '</strong><small>' + esc(agent.role) + '</small></div><span class="agent-state pending">'
+      + '<i></i>À confirmer</span></div><p class="agent-card-description">'
+      + esc(agent.specialties.join(' · ')) + '</p><div class="agent-card-meta"><span class="agent-languages">'
+      + esc(agent.languages.join(' · ')) + '</span><strong class="agent-price">' + esc(agent.price)
+      + ' HTG/min</strong></div><button type="button" class="btn-call-primary" data-agent-index="' + index
+      + '" data-action="call-agent">Choisir un forfait</button></article>';
+  }).join('') : '<div class="empty-state">Aucun agent ne correspond à ces filtres.</div>';
 }
+
 function initAgentFilters() {
   var specialtyFilter = qs('#agentSpecialtyFilter');
-  if (specialtyFilter) {
+  if (specialtyFilter && specialtyFilter.dataset.balartBound !== '1') {
     var specialties = [];
-    AGENTS.forEach(function(agent){ agent.specialties.forEach(function(specialty){ if (specialties.indexOf(specialty) === -1) specialties.push(specialty); }); });
+    AGENTS.forEach(function(agent){
+      agent.specialties.forEach(function(specialty){
+        if (specialties.indexOf(specialty) === -1) specialties.push(specialty);
+      });
+    });
     specialtyFilter.innerHTML = '<option value="all">Toutes les spécialités</option>' + specialties.map(function(specialty){
       return '<option value="' + esc(specialty) + '">' + esc(specialty) + '</option>';
     }).join('');
+    specialtyFilter.dataset.balartBound = '1';
   }
   ['#agentLanguageFilter', '#agentSpecialtyFilter'].forEach(function(selector){
     var filter = qs(selector);
-    if (filter) filter.addEventListener('change', renderAgentDirectory);
+    if (filter && filter.dataset.balartBound !== '1') {
+      filter.dataset.balartBound = '1';
+      filter.addEventListener('change', renderAgentDirectory);
+    }
   });
 }
-function renderLanguage() { renderAgentDirectory(); }
+
 function renderEducation() {
   var catalog = qs('#courseCatalog');
   if (!catalog) return;
@@ -108,20 +121,30 @@ function renderEducation() {
     catalog.innerHTML = state.courses.length ? state.courses.map(function(course){
       var live = Number(course.stream_live) === 1;
       var price = Number(course.price) > 0 ? Number(course.price).toLocaleString('fr-HT') + ' HTG' : 'Gratuit';
-      return '<article class="course-card"><div class="course-card-top"><span class="course-tier">' + esc(course.tier || 'formation') + '</span>'
-        + (live ? '<span class="course-live">En direct</span>' : '') + '</div><h2>' + esc(course.title) + '</h2>'
-        + '<p>' + esc(course.description || 'Détails de la formation à venir.') + '</p><div class="course-card-footer"><span class="course-price">' + esc(price) + '</span>'
-        + '<button type="button" class="primary" data-action="enroll-course" data-course-id="' + esc(course.id) + '">S’inscrire</button></div></article>';
+      return '<article class="course-card"><div class="course-card-top"><span class="course-tier">'
+        + esc(course.tier || 'formation') + '</span>' + (live ? '<span class="course-live">En direct</span>' : '')
+        + '</div><h2>' + esc(course.title) + '</h2><p>'
+        + esc(course.description || 'Détails de la formation à venir.')
+        + '</p><div class="course-card-footer"><span class="course-price">' + esc(price)
+        + '</span><button type="button" class="primary" data-action="enroll-course" data-course-id="'
+        + esc(course.id) + '">S’inscrire</button></div></article>';
     }).join('') : '<div class="empty-state">Aucune formation publiée pour le moment.</div>';
-  }).catch(function(error){ catalog.innerHTML = '<div class="empty-state">' + esc(error.message) + '</div>'; });
+  }).catch(function(error){
+    catalog.innerHTML = '<div class="empty-state">' + esc(error.message) + '</div>';
+  });
 }
+
 function enrollCourse(courseId) {
   if (!currentUser) { openAuthModal('login'); return; }
   api('/api/courses/' + encodeURIComponent(courseId) + '/enroll', {
     method:'POST', body:JSON.stringify({user_handle:currentUser.handle})
-  }).then(function(){ toast('Inscription enregistrée.', 'success'); })
-    .catch(function(error){ toast(error.message, 'danger'); });
+  }).then(function(){
+    toast('Inscription enregistrée.', 'success');
+  }).catch(function(error){
+    toast(error.message, 'danger');
+  });
 }
+
 function handleContactSubmit(event) {
   event.preventDefault();
   var data = new FormData(event.currentTarget);
@@ -133,13 +156,15 @@ function handleContactSubmit(event) {
   };
   var department = data.get('department');
   var subject = '[' + department + '] Message Bal\'Art Connect';
-  var body = 'Nom : ' + data.get('name') + '\nE-mail : ' + data.get('email') + '\nDépartement : ' + department + '\n\n' + data.get('message');
+  var body = 'Nom : ' + data.get('name') + '\nE-mail : ' + data.get('email') + '\nDépartement : '
+    + department + '\n\n' + data.get('message');
   var status = qs('#contactFormStatus');
   if (status) status.textContent = 'Ouverture de votre application de messagerie…';
   window.location.href = 'mailto:' + (destinations[department] || destinations['Direction Générale'])
     + '?subject=' + encodeURIComponent(subject) + '&body=' + encodeURIComponent(body);
 }
-// Bal'Art Connect — Frontend
+
+// BAL'ART TeleConsult — Frontend Unifié
 'use strict';
 
 var SESSION_KEY = 'balart_session_v2';
@@ -170,13 +195,6 @@ var AGENTS = [
   { name: 'Clara B.', role: 'Service Client', price: 25, languages: ['HT', 'ES'], specialties: ['Service client'] }
 ];
 
-var EXPERTISE_SERVICES = [
-  { category:'SUPPORT CLIENT & BPO', title:'Une équipe à votre écoute.', description:'Gestion d’appels entrants et sortants 24/7', image:'agent-balart-hero.png', imageClass:'expertise-photo-agent', alt:'Agent de centre d’appels souriant, portant un casque avec micro dans un bureau', view:'language' },
-  { category:'INTERPRÉTATION OPI / VRI', title:'La précision du dialogue.', description:'Interprétation médicale, juridique et commerciale FR/EN/HT', image:'service-interprete.jpg', alt:'Échange professionnel en visioconférence', view:'language' },
-  { category:'TÉLÉCONSULTATION À LA MINUTE', title:'Un conseil, sans détour.', description:'Paiement instantané MonCash & NatCash sans engagement', image:'service-fintech.jpg', alt:'Client utilisant son téléphone et une carte pour un paiement mobile', view:'language' },
-  { category:'ACADÉMIES & CERTIFICATIONS', title:'Les compétences de demain.', description:'Formations en direct aux métiers de la relation client', image:'academy-live.jpg', alt:'Formateur animant un cours devant un tableau', view:'education' }
-];
-
 var currentUser = null;
 
 var TRANSLATIONS = {
@@ -198,15 +216,6 @@ var TRANSLATIONS = {
     'Paiement instantané MonCash & NatCash': 'Instant MonCash & NatCash payment',
     'Protection anti-coupure': 'Anti-disconnection protection', 'Disponible': 'Available', 'Appeler': 'Call',
     'Démarrer votre consultation': 'Start your consultation', 'Lancer l\'appel': 'Start call'
-  },
-  es: {
-    'Appeler un conseiller': 'Llamar a un asesor', 'Voir les forfaits': 'Ver planes',
-    'Espace Agent': 'Área de agente', 'Forfaits d\'appel prépayés': 'Planes de llamadas prepagadas',
-    'Choisissez votre volume de minutes. Paiement en HTG, sans engagement.': 'Elija sus minutos. Pago en HTG, sin compromiso.',
-    'Garanties Fintech': 'Garantías Fintech', 'Zéro inscription requise': 'Sin registro',
-    'Paiement instantané MonCash & NatCash': 'Pago instantáneo MonCash y NatCash',
-    'Protection anti-coupure': 'Protección contra desconexiones', 'Disponible': 'Disponible', 'Appeler': 'Llamar',
-    'Démarrer votre consultation': 'Iniciar consulta', 'Lancer l\'appel': 'Iniciar llamada'
   }
 };
 
@@ -235,12 +244,13 @@ function esc(s) { return String(s).replace(/[&<>"']/g, function(c) { return { '&
 function toast(msg, type) {
   var container = qs('#toastContainer');
   if (!container) return;
+  while (container.children.length >= 3) container.removeChild(container.firstElementChild);
   var el = document.createElement('div');
   el.className = 'toast' + (type ? ' ' + type : '');
   el.textContent = msg;
   container.appendChild(el);
   setTimeout(function(){ el.classList.add('show'); }, 10);
-  setTimeout(function(){ el.classList.remove('show'); setTimeout(function(){ container.removeChild(el); }, 300); }, 3500);
+  setTimeout(function(){ el.classList.remove('show'); setTimeout(function(){ if (el.parentNode) container.removeChild(el); }, 300); }, 3500);
 }
 function api(path, options) {
   options = options || {};
@@ -256,15 +266,11 @@ function api(path, options) {
 }
 function renderLogo(size) {
   var s = size || 40;
-  return '<span class="brand-monogram" style="--monogram-size:'+s+'px" role="img" aria-label="Bal\'Art Connect">BA</span>';
+  return '<svg width="'+s+'" height="'+s+'" viewBox="0 0 40 40" fill="none" xmlns="http://www.w3.org/2000/svg"><rect width="40" height="40" rx="10" fill="#10B981"/><path d="M10 20 L18 28 L30 12" stroke="white" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/></svg>';
 }
 function initTopBar() {
   var logo = qs('#navLogo');
   if (logo) logo.innerHTML = renderLogo(40);
-  var footerLogo = qs('#footerLogo');
-  var authLogo = qs('#authModalLogo');
-  if (footerLogo) footerLogo.innerHTML = renderLogo(34);
-  if (authLogo) authLogo.innerHTML = renderLogo(48);
   var nav = qs('#mainNav');
   if (nav) {
     nav.innerHTML = '';
@@ -282,19 +288,12 @@ function initTopBar() {
   qsa('.auth-toggle-btn').forEach(function(b){ b.addEventListener('click', function(){ updateAuthModalMode(b.dataset.mode); }); });
   qs('#authForm').addEventListener('submit', handleAuthSubmit);
   qs('#loginBtn').addEventListener('click', function(){
-    if (currentUser) switchView('agent');
-    else openAuthModal('login');
+    switchView('agent');
   });
   qs('#logoutBtn').addEventListener('click', doLogout);
-  qs('#agentLogoutBtn').addEventListener('click', doLogout);
-  qs('#agentLoginForm').addEventListener('submit', handleAgentLoginSubmit);
-  qs('#contactForm').addEventListener('submit', handleContactSubmit);
-  initAgentFilters();
-  qs('#quickPathSelect').addEventListener('change', function(event){
-    if (event.target.value) switchView(event.target.value);
-  });
   qs('#langSelect').addEventListener('change', function(e){
     applyLanguage(e.target.value);
+    if (currentUser) api('/api/auth/me', {method:'PUT', body:JSON.stringify({lang:e.target.value})}).catch(function(){ });
   });
   qs('#payMonCash').addEventListener('click', function(){ selectProvider('moncash'); });
   qs('#payNatCash').addEventListener('click', function(){ selectProvider('natcash'); });
@@ -345,6 +344,12 @@ function initTopBar() {
     wsCallSend({type:'chat:message', ticketCode:activeTicketCode, handle:currentUser ? currentUser.handle : 'Client', text:text});
     input.value = '';
   });
+  var quickPath = qs('#quickPathSelect');
+  if (quickPath) quickPath.addEventListener('change', function(event){
+    var value = event.target.value;
+    if (value === 'language') { openPaymentModal('standard'); }
+    else if (value) switchView(value);
+  });
 }
 function refreshTopBar() {
   var userPill = qs('#userPill');
@@ -359,49 +364,75 @@ function refreshTopBar() {
     if (userRoleBadge) userRoleBadge.textContent = currentUser.role;
     if (userPill) userPill.hidden = false;
     if (moncashPill) moncashPill.hidden = false;
-    if (loginBtn) { loginBtn.textContent = 'Console Agent'; loginBtn.classList.add('btn-agent-access'); }
+    if (loginBtn) loginBtn.textContent = 'Espace Agent';
   } else {
     if (userPill) userPill.hidden = true;
     if (moncashPill) moncashPill.hidden = true;
-    if (loginBtn) { loginBtn.textContent = 'Espace Agent / Connexion'; loginBtn.classList.add('btn-agent-access'); }
+    if (loginBtn) loginBtn.textContent = 'Espace Agent / Connexion';
   }
-  qsa('#mainNav button').forEach(function(b){
-    b.classList.toggle('active', b.dataset.view === state.activeView);
-  });
+  qsa('#mainNav button').forEach(function(b){ b.classList.toggle('active', b.dataset.view === state.activeView); });
 }
 function switchView(name, updateHistory) {
   if (!qs('#view-' + name)) name = 'home';
-  if (updateHistory !== false && location.hash !== '#view-' + name) history.pushState({view:name}, '', '#view-' + name);
-  qs('#app').classList.toggle('home-active', name === 'home');
+  if (updateHistory !== false && location.hash !== '#view-' + name) {
+    history.pushState({view:name}, '', '#view-' + name);
+  }
   qsa('#app > .view').forEach(function(v){
     var active = v.id === 'view-' + name;
     v.hidden = !active;
     v.classList.toggle('active', active);
   });
   state.activeView = name;
+  window.scrollTo({top:0, behavior:'smooth'});
   refreshTopBar();
   renderActiveView(name);
-  window.scrollTo({top:0, behavior:'smooth'});
 }
 function renderActiveView(name) {
   if (name === 'home') renderHome();
-  else if (name === 'agent') renderAgentView();
   else if (name === 'language') renderLanguage();
   else if (name === 'education') renderEducation();
+  else if (name === 'agent') renderAgentView();
+}
+function renderLanguage() {
+  initAgentFilters();
+  renderAgentDirectory();
 }
 /* ---------- Agent View ---------- */
 function applyLanguage(lang) {
   document.documentElement.lang = lang;
-  var dictionary = TRANSLATIONS[lang] || null;
-  if (!dictionary) {
-    qsa('[data-original-text]').forEach(function(el){ el.textContent = el.getAttribute('data-original-text'); el.removeAttribute('data-original-text'); });
-  } else {
-    qsa('[data-i18n]').forEach(function(el){
-      var key = el.getAttribute('data-i18n');
-      if (!el.getAttribute('data-original-text')) el.setAttribute('data-original-text', el.textContent.trim());
-      el.textContent = dictionary[key] || el.getAttribute('data-original-text');
-    });
-  }
+  var dictionaries = {
+    en: {
+      'Parler à un agent libre':'Talk to an available agent',
+      'Découvrir nos solutions':'Discover our solutions',
+      'Agents disponibles':'Available agents',
+      'Voir l\'annuaire':'View directory',
+      'Forfaits d\'appel prépayés':'Prepaid call plans',
+      'Choisir ce forfait':'Choose this plan',
+      'Découverte':'Discovery','Standard':'Standard','Pro':'Pro',
+      'Espace Agent / Connexion':'Agent / Login','Espace Agent':'Agent Area',
+      'Démarrer votre consultation':'Start your consultation','Lancer l\'appel':'Start call'
+    },
+    ht: {
+      'Parler à un agent libre':'Pale ak yon ajan lib',
+      'Découvrir nos solutions':'Dekouvri solisyon nou yo',
+      'Agents disponibles':'Ajan ki disponib',
+      'Voir l\'annuaire':'Wè anyè a',
+      'Forfaits d\'appel prépayés':'Pakè apèl prepeye',
+      'Choisir ce forfait':'Chwazi pakè sa a',
+      'Découverte':'Dekouvèt','Standard':'Estanda','Pro':'Pwo',
+      'Espace Agent / Connexion':'Espas Ajan / Koneksyon','Espace Agent':'Espas Ajan',
+      'Démarrer votre consultation':'Kòmanse konsiltasyon ou','Lancer l\'appel':'Kòmanse apèl la'
+    }
+  };
+  var dictionary = dictionaries[lang];
+  qsa('[data-original-text]').forEach(function(el){ if (el.dataset.originalText) el.textContent = el.dataset.originalText; });
+  if (!dictionary) return;
+  var nodes = qsa('h1,h2,h3,.hero-copy p,#btnCallNow,.hero-sub-btn,.plan-name,.plan-desc,.plan-minutes,.plan-card button,.text-link,#loginBtn,#paymentModalTitle,#payLaunchBtn');
+  nodes.forEach(function(el){
+    var text = el.textContent.trim();
+    if (!el.dataset.originalText) el.dataset.originalText = text;
+    Object.keys(dictionary).forEach(function(key){ if (text.indexOf(key) !== -1) el.textContent = text.replace(key, dictionary[key]); });
+  });
   try { localStorage.setItem('balart_language', lang); } catch (e) {}
 }
 
@@ -432,6 +463,8 @@ function handleAuthSubmit(event) {
   var email = qs('#authEmail').value.trim();
   var error = qs('#authError');
   if (!handle || !password) { error.textContent = 'Handle et mot de passe requis.'; error.hidden = false; return; }
+  if (/[<>]|(?:\\bOR\\b|UNION|SELECT|DROP|INSERT|DELETE)/i.test(handle + ' ' + email)) { error.textContent = 'Caractères non autorisés.'; error.hidden=false; return; }
+  if (authMode === 'register' && email && !/^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(email)) { error.textContent='Adresse email invalide.'; error.hidden=false; return; }
   var path = authMode === 'register' ? '/api/auth/register' : '/api/auth/login';
   var body = authMode === 'register'
     ? {handle:handle, email:email, password:password, lang:document.documentElement.lang || 'fr'}
@@ -479,35 +512,31 @@ function loadAndRenderAgentCalls() {
 }
 
 function renderAgentView() {
-  var authorized = currentUser && (currentUser.role === 'superadmin' || currentUser.role === 'teacher');
   var prompt = qs('#agentLoginPrompt');
   var consoleView = qs('#agentConsole');
   var welcome = qs('#agentWelcomeMsg');
+  var authorized = currentUser && (currentUser.role === 'superadmin' || currentUser.role === 'teacher');
   if (prompt) prompt.hidden = !!authorized;
   if (consoleView) consoleView.hidden = !authorized;
   if (welcome) {
     welcome.hidden = !authorized;
-    if (authorized) qs('#agentNameDisplay').textContent = currentUser.handle;
+    if (authorized) {
+      var name = qs('#agentNameDisplay');
+      if (name) name.textContent = currentUser.handle;
+    }
   }
-  if (authorized) loadAndRenderAgentCalls();
-}
-function handleAgentLoginSubmit(event) {
-  event.preventDefault();
-  var error = qs('#agentLoginError');
-  var handle = qs('#agentLoginId').value.trim();
-  var password = qs('#agentLoginPassword').value;
-  if (!handle || !password) return;
-  api('/api/auth/login', {method:'POST', body:JSON.stringify({handle:handle, password:password})})
-    .then(function(user){
-      if (user.role !== 'superadmin' && user.role !== 'teacher') throw new Error('Cet espace est réservé aux agents autorisés.');
-      currentUser = user;
-      saveSession(user);
-      if (error) error.hidden = true;
-      refreshTopBar();
-      renderAgentView();
-    }).catch(function(loginError){
-      if (error) { error.textContent = loginError.message; error.hidden = false; }
-    });
+  var status = qs('#agentStatus');
+  if (authorized) {
+    if (status) { status.textContent = 'EN LIGNE'; status.style.background = 'var(--emerald-soft)'; status.style.color = 'var(--emerald-dark)'; }
+    if (welcome) welcome.textContent = 'Bienvenue ' + currentUser.handle + ', vous êtes connecté en tant que conseiller.';
+  } else {
+    if (status) { status.textContent = 'HORS LIGNE'; status.style.background = ''; status.style.color = ''; }
+    if (welcome) welcome.textContent = 'Connectez-vous pour accéder à votre console d’agent.';
+  }
+  if (authorized) {
+    loadAndRenderAgentCalls();
+    loadFinanceStats();
+  }
 }
 /* ---------- Call Console ---------- */
 function startCall(plan) {
@@ -541,11 +570,8 @@ function endCall(reason) {
   qs('#callConsole').hidden = true;
   var remainingMinutes = Math.max(0, Math.ceil(callRemainingSeconds / 60));
   try { localStorage.setItem('balart_remaining_minutes', String(remainingMinutes)); } catch (e) {}
-  var msg = 'Appel termine. ';
-  if (reason === 'timeout') msg += 'Duree ecoulee. ';
-  else if (reason === 'user') msg += 'Vous avez raccroche. ';
-  msg += remainingMinutes + ' minute(s) restante(s) sauvegardee(s).';
-  toast(msg, 'success');
+  var message = (reason === 'timeout' ? 'Temps écoulé.' : 'Appel terminé.') + ' ' + remainingMinutes + ' minute(s) conservée(s).';
+  announceCallEnded(message);
   selectedPlanId = null;
   selectedProvider = null;
 }
@@ -596,7 +622,7 @@ async function launchCall() {
   var phone = qs('#payPhone').value.trim();
   var errEl = qs('#payError');
   var normalizedPhone = phone.replace(/\s+/g, '');
-  if (!/^(?:\+?509)?[2-4]\d{7}$/.test(normalizedPhone)) {
+  if (!/^\+509[2-4]\d{7}$/.test(normalizedPhone)) {
     errEl.textContent = 'Numéro invalide (format Haïti : +509XXXXXXXX).';
     errEl.hidden = false;
     return;
@@ -625,16 +651,24 @@ async function launchCall() {
     btn.textContent = 'Lancer l\'appel';
   }
 }
+var wsReconnectDelay = 2000;
+var wsReconnectTimer = null;
+
 function connectCallWebSocket() {
   if (state.ws && state.ws.readyState <= 1) return state.ws;
   var protocol = location.protocol === 'https:' ? 'wss:' : 'ws:';
   var ws = new WebSocket(protocol + '//' + location.host + '/ws');
   state.ws = ws;
   ws.addEventListener('open', function(){
+    wsReconnectDelay = 2000;
+    if (wsReconnectTimer) clearTimeout(wsReconnectTimer);
     var pill = qs('#wsStatusPill');
     var text = qs('#wsStatusText');
     if (pill) pill.className = 'ws-status-pill';
     if (text) text.textContent = '● Agents en ligne';
+    if (activeTicketCode) {
+      ws.send(JSON.stringify({ type: 'call:resync', ticketCode: activeTicketCode, remainingSeconds: activeCallSeconds, ts: Date.now() }));
+    }
   });
   ws.addEventListener('message', function(event){
     var data = {};
@@ -646,6 +680,8 @@ function connectCallWebSocket() {
     var text = qs('#wsStatusText');
     if (pill) pill.className = 'ws-status-pill connecting';
     if (text) text.textContent = 'Connexion réelle…';
+    wsReconnectDelay = Math.min(30000, wsReconnectDelay * 2);
+    wsReconnectTimer = setTimeout(function(){ connectCallWebSocket(); }, wsReconnectDelay);
   });
   return ws;
 }
@@ -679,26 +715,22 @@ function handleCallWebSocketMessage(data) {
   } else if (data.type === 'chat:message' && callRoomOpen) {
     if (data.ticketCode && activeTicketCode && data.ticketCode !== activeTicketCode) return;
     appendCallChatMessage(data.handle || 'Conseiller', data.text, false);
+  } else if (data.type === 'agent:status') {
+    var statusElements = qsa('.live-agent-status');
+    statusElements.forEach(function(el){
+      var inCall = data.status === 'in_call';
+      el.textContent = inCall ? 'En appel' : 'Disponible';
+      el.classList.toggle('in-call', inCall);
+    });
+  } else if (data.type === 'agent:ring') {
+    ringNewAgentCall();
   }
-}
-function routeFromHash() {
-  var route = location.hash.indexOf('#view-') === 0 ? location.hash.slice(6) : 'home';
-  return qs('#view-' + route) ? route : 'home';
 }
 function bootstrap() {
   initTopBar();
+  initAgentLoginForm();
   initGlobalClickDelegation();
-  window.addEventListener('popstate', function(){ switchView(routeFromHash(), false); });
-  var footerYear = qs('#footerYear');
-  if (footerYear) footerYear.textContent = String(new Date().getFullYear());
-  restoreSession();
-  var savedLang = null;
-  try { savedLang = localStorage.getItem('balart_language'); } catch (e) {}
-  var langSelect = qs('#langSelect');
-  if (savedLang && langSelect) langSelect.value = savedLang;
-  if (savedLang) applyLanguage(savedLang);
-  switchView(routeFromHash(), false);
-  connectCallWebSocket();
+  renderHomeAgentsAndSolutions();
 }
 
 /* ---------- Resume Balance ---------- */
@@ -735,11 +767,19 @@ async function initAndConfirmSandboxPayment(phone, operator, plan) {
   });
   activeTicketCode = init.ticket_code;
   activeCallSeconds = plan.minutes * 60;
+
+  if (init.mode === 'tranzak' && init.payment_url) {
+    try { sessionStorage.setItem('balart_tranzak_pending', JSON.stringify({ ticket_code:init.ticket_code, phone:phone, seconds:activeCallSeconds })); } catch (e) {}
+    window.location.assign(init.payment_url);
+    return new Promise(function(){ });
+  }
+
+  var paymentSignature = init.payment_signature;
   qs('#payError').hidden = false;
   qs('#payError').className = 'resume-balance-success';
   qs('#payError').textContent = 'Confirmation Sandbox — ticket ' + init.ticket_code;
   var confirm = await api('/api/payment/confirm', {
-    method:'POST', body:JSON.stringify({ticket_code:init.ticket_code})
+    method:'POST', body:JSON.stringify({ticket_code:init.ticket_code, payment_signature:paymentSignature})
   });
   if (!confirm.confirmed) throw new Error('Confirmation de paiement échouée');
   return confirm;
@@ -773,127 +813,235 @@ function formatCallSeconds(seconds) {
 async function startCallMedia(agentMode) {
   try {
     if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
-      qs('#callRoomStatus').textContent = 'WebRTC disponible uniquement via HTTPS ou localhost';
+      var status = qs('#callRoomStatus');
+      if (status) status.textContent = 'WebRTC disponible uniquement via HTTPS ou localhost';
       return;
     }
-    localMediaStream = await navigator.mediaDevices.getUserMedia({audio:true, video:!audioOnlyMode});
-    qs('#localVideo').srcObject = localMediaStream;
-    peerConnection = new RTCPeerConnection({iceServers:[{urls:'stun:stun.l.google.com:19302'}]});
+    localMediaStream = await navigator.mediaDevices.getUserMedia({ audio: true, video: !audioOnlyMode });
+    var localVideo = qs('#localVideo');
+    if (localVideo) localVideo.srcObject = localMediaStream;
+    var rtcConfig = await loadIceConfig();
+    peerConnection = new RTCPeerConnection(rtcConfig);
     localMediaStream.getTracks().forEach(function(track){ peerConnection.addTrack(track, localMediaStream); });
     peerConnection.onicecandidate = function(event){
-      if (event.candidate) wsCallSend({type:'webrtc:ice', ticketCode:activeTicketCode, candidate:event.candidate});
+      if (event.candidate) wsCallSend({ type: 'webrtc:ice', ticketCode: activeTicketCode, candidate: event.candidate });
     };
-    peerConnection.ontrack = function(event){ qs('#remoteVideo').srcObject = event.streams[0]; };
+    peerConnection.ontrack = function(event){
+      var remoteVideo = qs('#remoteVideo');
+      if (remoteVideo && event.streams[0]) remoteVideo.srcObject = event.streams[0];
+    };
     if (!agentMode) {
       var offer = await peerConnection.createOffer();
       await peerConnection.setLocalDescription(offer);
-      wsCallSend({type:'webrtc:offer', ticketCode:activeTicketCode, offer:peerConnection.localDescription});
+      wsCallSend({ type: 'webrtc:offer', ticketCode: activeTicketCode, offer: peerConnection.localDescription });
     }
   } catch (error) {
-    qs('#callRoomStatus').textContent = error.message || 'Impossible d’activer caméra/micro';
+    var roomStatus = qs('#callRoomStatus');
+    if (roomStatus) roomStatus.textContent = error.message || 'Impossible d’activer caméra/micro';
   }
 }
 
-function startCallRoomTimer() {
-  if (callInterval) clearInterval(callInterval);
-  callInterval = setInterval(function(){
-    if (!callRoomOpen) return;
-    activeCallSeconds = Math.max(0, activeCallSeconds - 1);
-    qs('#callRoomTimer').textContent = formatCallSeconds(activeCallSeconds);
-    wsCallSend({type:'call:seconds', ticketCode:activeTicketCode, remainingSeconds:activeCallSeconds});
-    try { localStorage.setItem('balart_remaining_minutes', String(Math.ceil(activeCallSeconds / 60))); } catch (e) {}
-    if (activeCallSeconds <= 0) endCallRoom('timeout');
-  }, 1000);
-}
-
-function appendCallChatMessage(handle, text, mine) {
-  var messages = qs('#callChatMessages');
-  if (!messages) return;
-  var el = document.createElement('div');
-  el.className = 'call-chat-message' + (mine ? ' mine' : '');
-  el.textContent = handle + ' : ' + text;
-  messages.appendChild(el);
-  messages.scrollTop = messages.scrollHeight;
-}
-
-function endCallRoom(reason) {
-  if (callInterval) clearInterval(callInterval);
-  if (peerConnection) { peerConnection.close(); peerConnection = null; }
-  if (localMediaStream) { localMediaStream.getTracks().forEach(function(track){ track.stop(); }); localMediaStream = null; }
-  wsCallSend({type:'call:hangup', ticketCode:activeTicketCode, remainingSeconds:activeCallSeconds});
-  qs('#callRoom').hidden = true;
-  callRoomOpen = false;
-  var remainingMinutes = Math.ceil(activeCallSeconds / 60);
-  toast((reason === 'timeout' ? 'Temps écoulé.' : 'Appel terminé.') + ' ' + remainingMinutes + ' minute(s) conservée(s).', 'success');
+function loadIceConfig() {
+  return fetch('/api/webrtc/ice-config', { credentials: 'same-origin' })
+    .then(function(res){ if (!res.ok) throw new Error('Configuration ICE indisponible'); return res.json(); })
+    .catch(function(){ return { iceServers: [{ urls: 'stun:stun.l.google.com:19302' }] }; });
 }
 
 function initGlobalClickDelegation() {
-  document.addEventListener('click', function(event) {
-    var button = event.target.closest('button');
-    if (!button) return;
+  if (document.body.dataset.balartDelegation === '1') return;
+  document.body.dataset.balartDelegation = '1';
+  document.addEventListener('click', function(event){
+    var target = event.target.closest ? event.target.closest('[data-scroll-to],[data-navigate],[data-action],[data-agent-index],#btnCallNow,#quickPathSelect,#loginBtn,#logoutBtn') : null;
+    if (!target) return;
 
-    if (button.dataset.navigate) { switchView(button.dataset.navigate); return; }
-    if (button.id === 'btnCallNow') { switchView('language'); return; }
-    if (button.id === 'btnCallAdvisor' || button.dataset.action === 'call-agent') {
-      openPaymentModal('standard');
+    if (target.dataset.scrollTo) {
+      var scrollTarget = qs(target.dataset.scrollTo);
+      if (scrollTarget) scrollTarget.scrollIntoView({ behavior: 'smooth', block: 'start' });
       return;
     }
-    if (button.dataset.action === 'open-payment') { openPaymentModal('standard'); return; }
-    if (button.dataset.action === 'enroll-course') { enrollCourse(button.dataset.courseId); return; }
-    if (button.id === 'btnSeeTraining') { switchView('education'); return; }
-    if (button.id === 'btnSeePlans' || button.id === 'btnViewPlans') {
-      var plans = qs('#plansSection');
-      if (plans) plans.scrollIntoView({behavior:'smooth', block:'start'});
+
+    var destination = target.dataset.navigate;
+    if (destination) {
+      if (typeof switchView === 'function') switchView(destination);
+      window.scrollTo({ top: 0, behavior: 'smooth' });
       return;
     }
-    if (button.id === 'btnAgentLogin' || button.dataset.view === 'agent') {
-      if (currentUser) switchView('agent');
-      else openAuthModal('login');
+
+    var action = target.dataset.action;
+    if (action === 'enroll-course') {
+      enrollCourse(target.dataset.courseId);
       return;
     }
-    if (button.dataset.action === 'choose-plan' || button.dataset.planAmount || button.dataset.planMinutes || (button.dataset.plan && button.classList.contains('plan-card'))) {
-      var planId = button.dataset.plan || (Number(button.dataset.planAmount) === 250 ? 'decouverte' : Number(button.dataset.planAmount) === 450 ? 'standard' : 'pro');
-      openPaymentModal(planId);
+    if (action === 'call-agent') {
+      var agentIndex = Number(target.dataset.agentIndex);
+      selectedPlanId = 'standard';
+      openPaymentModal(selectedPlanId);
+      var modal = qs('#paymentModalSubtitle');
+      if (modal && AGENTS[agentIndex]) modal.textContent = 'Consultation avec ' + AGENTS[agentIndex].name + ' — 25 HTG par minute.';
       return;
     }
-    if (button.id === 'payMonCash') { selectProvider('moncash'); return; }
-    if (button.id === 'payNatCash') { selectProvider('natcash'); return; }
-    if (button.id === 'resumeBalanceBtn' || button.id === 'checkBalanceBtn') {
-      var phone = qs('#payPhone') ? qs('#payPhone').value.trim() : '';
-      if (!phone) {
-        openPaymentModal(selectedPlanId || 'standard');
-        toast('Saisissez votre numéro puis vérifiez le solde.', 'danger');
-        return;
-      }
-      checkTicketBalance(phone).then(function(balance){
-        if (balance.remaining_seconds > 0) { closePaymentModal(); openCallRoom(balance.ticket_code, balance.remaining_seconds, false); }
-      }).catch(function(error){ toast(error.message, 'danger'); });
-      return;
-    }
-    if (button.classList.contains('agent-answer-btn')) {
-      openCallRoom('AGENT-' + button.dataset.callId, activeCallSeconds || 1200, true);
-      return;
-    }
-    if (button.dataset.paymentTab) {
-      qsa('[data-payment-tab]').forEach(function(tab){
-        var active = tab.dataset.paymentTab === button.dataset.paymentTab;
-        tab.classList.toggle('active', active);
-        tab.setAttribute('aria-selected', active ? 'true' : 'false');
-      });
-      if (button.dataset.paymentTab === 'resume') {
-        qs('#payLaunchBtn').hidden = true;
-        qs('#resumeBalanceBtn').hidden = false;
-      } else {
-        qs('#payLaunchBtn').hidden = false;
-        qs('#resumeBalanceBtn').hidden = false;
-      }
+    if (action === 'open-payment' || action === 'choose-plan') {
+      openPaymentModal(target.dataset.plan || 'standard');
       return;
     }
   });
+
+  var quickPath = qs('#quickPathSelect');
+  if (quickPath) {
+    quickPath.addEventListener('change', function(event){
+      var value = event.target.value;
+      if (!value) return;
+      if (value === 'language') openPaymentModal('standard');
+      else if (typeof switchView === 'function') switchView(value);
+      event.target.value = '';
+    });
+  }
 }
 
-if (document.readyState === 'loading') {
-  document.addEventListener('DOMContentLoaded', bootstrap);
-} else {
-  bootstrap();
+function initButtonCompatibility() {
+  var callNow = qs('#btnCallNow');
+  if (callNow) callNow.addEventListener('click', function(){ openPaymentModal('standard'); });
+  var solutions = qs('[data-scroll-to="#solutions"]');
+  if (solutions) solutions.addEventListener('click', function(){
+    var target = qs('.expertise-section') || qs('#agents');
+    if (target) target.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  });
+}
+
+function applyLanguage(lang) {
+  var htmlLang = lang === 'ht' ? 'ht' : lang === 'en' ? 'en' : 'fr';
+  document.documentElement.lang = htmlLang;
+  var dictionaries = {
+    ht: {
+      'La voix de votre entreprise,': 'Vwa konpayi ou,', 'disponible à la seconde.': 'disponib nan yon segond.',
+      'Agents disponibles': 'Ajan ki disponib', 'Découvrir nos solutions': 'Dekouvri solisyon nou yo',
+      'Parler à un agent libre': 'Pale ak yon ajan lib', 'Forfaits d\'appel prépayés': 'Pakè apèl prepeye',
+      'Garanties Fintech': 'Garanti Fintech', 'Découvrir les formations': 'Dekouvri fòmasyon yo',
+      'Démarrer votre consultation': 'Kòmanse konsiltasyon ou', 'Lancer l\'appel': 'Kòmanse apèl la'
+    },
+    en: {
+      'La voix de votre entreprise,': 'The voice of your company,', 'disponible à la seconde.': 'available in seconds.',
+      'Agents disponibles': 'Available agents', 'Découvrir nos solutions': 'Discover our solutions',
+      'Parler à un agent libre': 'Talk to an available agent', 'Forfaits d\'appel prépayés': 'Prepaid call plans',
+      'Garanties Fintech': 'Fintech guarantees', 'Découvrir les formations': 'Discover training',
+      'Démarrer votre consultation': 'Start your consultation', 'Lancer l\'appel': 'Start call'
+    }
+  };
+  var dictionary = dictionaries[htmlLang] || null;
+  qsa('[data-i18n-original]').forEach(function(el){ el.textContent = el.dataset.i18nOriginal; });
+  qsa('h1,h2,h3,.hero-lead,.hero-eyebrow,#btnCallNow,.hero-sub-btn,#paymentModalTitle,#payLaunchBtn').forEach(function(el){
+    var text = el.textContent.trim();
+    if (!el.dataset.i18nOriginal) el.dataset.i18nOriginal = text;
+    var source = el.dataset.i18nOriginal;
+    if (!dictionary) { el.textContent = source; return; }
+    var translated = source;
+    Object.keys(dictionary).forEach(function(key){ translated = translated.split(key).join(dictionary[key]); });
+    el.textContent = translated;
+  });
+  try { localStorage.setItem('balart_language', htmlLang); } catch (e) {}
+}
+
+function refreshTopBar() {
+  var userPill = qs('#userPill');
+  var moncashPill = qs('#moncashPill');
+  var loginBtn = qs('#loginBtn');
+  if (currentUser) {
+    if (qs('#moncashBalance')) qs('#moncashBalance').textContent = Number(currentUser.moncash_balance || 0).toFixed(2);
+    if (qs('#userHandle')) qs('#userHandle').textContent = currentUser.handle;
+    if (qs('#userRoleBadge')) qs('#userRoleBadge').textContent = currentUser.role;
+    if (userPill) userPill.hidden = false;
+    if (moncashPill) moncashPill.hidden = false;
+    if (loginBtn) loginBtn.textContent = 'Espace Agent';
+  } else {
+    if (userPill) userPill.hidden = true;
+    if (moncashPill) moncashPill.hidden = true;
+    if (loginBtn) loginBtn.textContent = 'Espace Agent / Connexion';
+  }
+}
+
+function bootstrapFinal() {
+  initTopBar();
+  initAgentLoginForm();
+  initGlobalClickDelegation();
+  initAgentFilters();
+  var contactForm = qs('#contactForm');
+  if (contactForm) contactForm.addEventListener('submit', handleContactSubmit);
+  window.addEventListener('popstate', function(){
+    switchView(routeFromHash(), false);
+  });
+  var footerYear = qs('#footerYear');
+  if (footerYear) footerYear.textContent = String(new Date().getFullYear());
+  renderHomeAgentsAndSolutions();
+  renderHome();
+  refreshTopBar();
+  if (typeof restoreSession === 'function') restoreSession();
+  refreshTopBar();
+  var langSelect = qs('#langSelect');
+  var savedLang = null;
+  try { savedLang = localStorage.getItem('balart_language'); } catch (e) {}
+  if (langSelect) {
+    langSelect.value = savedLang || 'fr';
+    langSelect.onchange = function(event){ applyLanguage(event.target.value); };
+  }
+  applyLanguage(savedLang || 'fr');
+  switchView(routeFromHash(), false);
+  if (typeof connectCallWebSocket === 'function') connectCallWebSocket();
+}
+
+function routeFromHash() {
+  var route = location.hash.indexOf('#view-') === 0 ? location.hash.slice(6) : 'home';
+  return qs('#view-' + route) ? route : 'home';
+}
+
+if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', bootstrapFinal);
+else bootstrapFinal();
+
+function initAgentLoginForm() {
+  var form = qs('#agentLoginForm');
+  if (!form || form.dataset.balartBound === '1') return;
+  form.dataset.balartBound = '1';
+  form.addEventListener('submit', function(event) {
+    event.preventDefault();
+    var handle = qs('#agentLoginId').value.trim();
+    var password = qs('#agentLoginPassword').value;
+    var error = qs('#agentLoginError');
+    api('/api/auth/login', {method:'POST', body:JSON.stringify({handle:handle, password:password})}).then(function(data) {
+      currentUser = data;
+      if (data.token) saveSession(data);
+      refreshTopBar();
+      var prompt = qs('#agentLoginPrompt');
+      var consoleInner = qs('#agentConsole');
+      var welcome = qs('#agentWelcomeMsg');
+      if (prompt) prompt.hidden = true;
+      if (consoleInner) consoleInner.hidden = false;
+      if (welcome) { welcome.hidden = false; var name = qs('#agentNameDisplay'); if (name) name.textContent = data.handle; }
+      if (error) error.hidden = true;
+      renderAgentView();
+      toast('Connexion effectuée.', 'success');
+    }).catch(function(err) { if (error) { error.textContent = err.message; error.hidden = false; } });
+  });
+}
+
+function loadFinanceStats() {
+  var dashboard = qs('#financeDashboard');
+  if (!dashboard) return;
+  if (!currentUser || currentUser.role !== 'superadmin') { dashboard.hidden = true; return; }
+  dashboard.hidden = false;
+  api('/api/admin/finance-stats').then(function(stats) {
+    var revenue = stats && stats.revenue ? stats.revenue : {};
+    if (qs('#kpiMonCash')) qs('#kpiMonCash').textContent = Number(revenue.moncash_htg || 0).toFixed(2) + ' HTG';
+    if (qs('#kpiNatCash')) qs('#kpiNatCash').textContent = Number(revenue.natcash_htg || 0).toFixed(2) + ' HTG';
+    if (qs('#kpiActiveMinutes')) qs('#kpiActiveMinutes').textContent = Number(stats.minutes && stats.minutes.reserve || 0) + ' min';
+    if (qs('#kpiReplayRate')) qs('#kpiReplayRate').textContent = Number(stats.replay_rate || 0);
+    var recent = qs('#financeRecentTickets');
+    if (recent) {
+      var tickets = stats && Array.isArray(stats.recent_tickets) ? stats.recent_tickets : [];
+      recent.innerHTML = tickets.length ? tickets.map(function(t) {
+        return '<div class="finance-ticket-row"><strong>' + esc(t.ticket_code || '') + '</strong><span>' + esc(t.operator || '') + '</span><b>' + Number(t.amount_htg || 0).toFixed(2) + ' HTG</b><small>' + esc(t.status || '') + '</small></div>';
+      }).join('') : '<div class="empty-state">Aucun ticket récent.</div>';
+    }
+  }).catch(function() {
+    var recent = qs('#financeRecentTickets');
+    if (recent) recent.innerHTML = '<div class="empty-state">Métriques financières indisponibles.</div>';
+  });
 }

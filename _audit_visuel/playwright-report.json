@@ -1,0 +1,216 @@
+{
+  "base": "http://localhost:5000",
+  "desktop": {
+    "imgs": [
+      {
+        "src": "/assets/agent-balart-hero.png",
+        "complete": true,
+        "naturalWidth": 1672,
+        "naturalHeight": 941
+      },
+      {
+        "src": "/assets/academy-live.jpg",
+        "complete": true,
+        "naturalWidth": 1600,
+        "naturalHeight": 2400
+      }
+    ],
+    "brokenImgs": [],
+    "clippedText": [],
+    "horizontalOverflow": 0,
+    "canvasInfo": {
+      "zIndex": "-1",
+      "pointerEvents": "none"
+    },
+    "sections": [
+      {
+        "selector": ".hero-grid",
+        "top": 100,
+        "width": 1232,
+        "height": 620
+      },
+      {
+        "selector": "#agents",
+        "top": 804,
+        "width": 1232,
+        "height": 729
+      },
+      {
+        "selector": "#solutions",
+        "top": 1533,
+        "width": 1232,
+        "height": 471
+      },
+      {
+        "selector": ".plans-section",
+        "top": 2369,
+        "width": 1232,
+        "height": 356
+      },
+      {
+        "selector": ".guarantees-section",
+        "top": 2779,
+        "width": 1232,
+        "height": 310
+      },
+      {
+        "selector": ".home-academy-section",
+        "top": 3089,
+        "width": 1232,
+        "height": 2651
+      },
+      {
+        "selector": ".operations-band",
+        "top": 5740,
+        "width": 1232,
+        "height": 103
+      },
+      {
+        "selector": ".faq-section",
+        "top": 5843,
+        "width": 1232,
+        "height": 175
+      },
+      {
+        "selector": ".site-footer",
+        "top": 6253,
+        "width": 1240,
+        "height": 558
+      }
+    ],
+    "title": "Bal'Art Connect — Téléconsultation & interprétation",
+    "payment": [
+      {
+        "plan": "decouverte",
+        "modalVisible": true,
+        "providerSelected": true
+      },
+      {
+        "plan": "standard",
+        "modalVisible": true,
+        "providerSelected": true
+      },
+      {
+        "plan": "pro",
+        "modalVisible": true,
+        "providerSelected": true
+      }
+    ],
+    "agentModalVisible": true,
+    "navigation": {
+      "home": true,
+      "language": true,
+      "education": true,
+      "team": true,
+      "contact": true,
+      "legal": true
+    }
+  },
+  "mobile": {
+    "imgs": [
+      {
+        "src": "/assets/agent-balart-hero.png",
+        "complete": true,
+        "naturalWidth": 1672,
+        "naturalHeight": 941
+      },
+      {
+        "src": "/assets/academy-live.jpg",
+        "complete": true,
+        "naturalWidth": 1600,
+        "naturalHeight": 2400
+      }
+    ],
+    "brokenImgs": [],
+    "clippedText": [],
+    "horizontalOverflow": 0,
+    "canvasInfo": {
+      "zIndex": "-1",
+      "pointerEvents": "none"
+    },
+    "sections": [
+      {
+        "selector": ".hero-grid",
+        "top": 76,
+        "width": 375,
+        "height": 952
+      },
+      {
+        "selector": "#agents",
+        "top": 1112,
+        "width": 375,
+        "height": 802
+      },
+      {
+        "selector": "#solutions",
+        "top": 1914,
+        "width": 375,
+        "height": 485
+      },
+      {
+        "selector": ".plans-section",
+        "top": 2785,
+        "width": 375,
+        "height": 902
+      },
+      {
+        "selector": ".guarantees-section",
+        "top": 3741,
+        "width": 375,
+        "height": 768
+      },
+      {
+        "selector": ".home-academy-section",
+        "top": 4510,
+        "width": 375,
+        "height": 683
+      },
+      {
+        "selector": ".operations-band",
+        "top": 5193,
+        "width": 375,
+        "height": 175
+      },
+      {
+        "selector": ".faq-section",
+        "top": 5367,
+        "width": 375,
+        "height": 162
+      },
+      {
+        "selector": ".site-footer",
+        "top": 5755,
+        "width": 375,
+        "height": 664
+      }
+    ],
+    "title": "Bal'Art Connect — Téléconsultation & interprétation",
+    "payment": [
+      {
+        "plan": "decouverte",
+        "modalVisible": true,
+        "providerSelected": true
+      },
+      {
+        "plan": "standard",
+        "modalVisible": true,
+        "providerSelected": true
+      },
+      {
+        "plan": "pro",
+        "modalVisible": true,
+        "providerSelected": true
+      }
+    ],
+    "agentModalVisible": true,
+    "navigation": {
+      "home": true,
+      "language": true,
+      "education": true,
+      "team": true,
+      "contact": true,
+      "legal": true
+    }
+  },
+  "consoleErrors": []
+}
