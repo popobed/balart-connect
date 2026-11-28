@@ -6,9 +6,11 @@
   <meta http-equiv="Cache-Control" content="no-store, no-cache, must-revalidate" />
   <meta http-equiv="Pragma" content="no-cache" />
   <meta http-equiv="Expires" content="0" />
-  <title>BAL'ART TeleConsult — Call Center Fintech</title>
+  <meta name="theme-color" content="#050507" />
+  <meta name="description" content="Bal'Art Connect, téléconsultation et interprétation à la demande en Haïti." />
+  <title>Bal'Art Connect — Téléconsultation &amp; interprétation</title>
   <link id="favicon" rel="icon" type="image/svg+xml" href="" />
-  <link rel="stylesheet" href="styles.css?v=5" />
+  <link rel="stylesheet" href="styles.css?v=6" />
 </head>
 <body>
 
@@ -78,15 +80,11 @@
     <div class="topbar-left">
       <div id="navLogo" class="nav-logo"></div>
       <div class="brand-lockup">
-        <span class="brand-title">BAL'ART <span class="brand-accent">TeleConsult</span></span>
-        <span class="brand-sub" id="brandTagline">Call Center Fintech</span>
+        <span class="brand-title">Bal'Art <span class="brand-accent">Connect</span></span>
+        <span class="brand-sub" id="brandTagline">Téléconsultation · interprétation</span>
       </div>
     </div>
     <div class="topbar-center">
-      <div id="wsStatusPill" class="ws-status-pill connecting" aria-live="polite">
-        <span class="ws-pulse"></span>
-        <span id="wsStatusText">● Agents en ligne</span>
-      </div>
       <nav id="mainNav" class="main-nav nav-links" aria-label="Navigation principale"></nav>
     </div>
     <div class="topbar-right">
@@ -104,34 +102,63 @@
         <span id="userHandle"></span>
         <button class="ghost small" id="logoutBtn" type="button">Déconnexion</button>
       </div>
-      <button class="btn-agent-access" id="loginBtn" type="button">Espace Agent</button>
+      <button class="btn-agent-access" id="loginBtn" type="button">Espace Agent / Connexion</button>
     </div>
   </header>
 
   <main id="app" class="app-shell">
     <section id="view-home" class="view active home-landing">
-      <div class="hero-grid" style="padding-top:110px">
+      <div class="hero-grid">
         <div class="hero-copy">
-          <div class="hero-eyebrow"><span class="status-dot"></span> 3 conseillers disponibles · 24/7</div>
-          <h1>Votre <span>conseiller</span>, en direct.<br />Payez à la minute, appelez maintenant.</h1>
-          <p class="hero-lead">BAL'ART TeleConsult — la console d'appel fintech d'Haïti. Zéro inscription, paiement MonCash &amp; NatCash, protection anti-coupure avec sauvegarde des minutes restantes.</p>
+          <div class="hero-eyebrow">BAL'ART CONNECT <span class="hero-eyebrow-divider">/</span> RÉSEAU BPO HAÏTIEN</div>
+          <h1>La voix de votre entreprise,<br /><span>disponible à la seconde.</span></h1>
+          <p class="hero-lead">Un réseau d'agents BPO et d'interprètes vérifiés, disponible 24/7. Lancez votre service avec paiement instantané MonCash ou NatCash.</p>
           <div class="hero-cta-row">
-            <button type="button" class="btn-call-primary" id="btnCallNow" data-i18n="Appeler un conseiller">Appeler un conseiller</button>
-            <button type="button" class="hero-sub-btn" id="btnSeePlans" data-i18n="Voir les forfaits">Voir les forfaits</button>
-          </div>
-          <div class="hero-availability-strip">
-            <span><span class="status-dot"></span> Agents en ligne</span>
-            <span>⚡ Activation instantané</span>
-            <span>🛡️ Minutes sauvegardées</span>
+            <button type="button" class="btn-call-primary" id="btnCallNow">Parler à un agent libre</button>
+            <button type="button" class="hero-sub-btn" data-navigate="language">Découvrir nos solutions <span aria-hidden="true">→</span></button>
           </div>
         </div>
 
-        <aside class="console-card" aria-label="Carte Console Temps Réel">
+        <aside class="network-card" aria-label="En direct sur le réseau Bal'Art Connect">
+          <div class="network-card-heading"><span>EN DIRECT SUR LE RÉSEAU</span><span class="network-mark">BA / 24</span></div>
+          <div class="network-availability"><strong>24/7</strong><span>Disponibilité du réseau</span></div>
+          <div class="network-divider"></div>
+          <div class="network-languages"><span>LANGUES ACTIVES</span><strong>Créole <i>·</i> Français<br />Anglais <i>·</i> Espagnol</strong></div>
+          <button type="button" class="network-plans-link" id="btnSeePlans">Consulter les forfaits <span aria-hidden="true">→</span></button>
+        </aside>
+      </div>
+
+      <section class="metrics-strip" aria-label="Indicateurs de service">
+        <div><strong>24/7</strong><span>Disponibilité</span></div>
+        <div><strong>&lt; 10 s</strong><span>Connexion visée</span></div>
+        <div><strong>2</strong><span>Modes de paiement</span></div>
+        <div><strong>100 %</strong><span>Évaluations vérifiées</span></div>
+      </section>
+
+      <section class="home-agents-section" aria-labelledby="homeAgentsTitle">
+        <div class="section-heading">
+          <div><span class="section-kicker">RENCONTREZ VOTRE ÉQUIPE</span><h2 id="homeAgentsTitle">Agents disponibles</h2><p>Choisissez un profil et démarrez votre consultation.</p></div>
+          <button type="button" class="text-link" data-navigate="language">Voir l'annuaire <span aria-hidden="true">↗</span></button>
+        </div>
+        <div id="homeAgentsList" class="home-agents-grid"></div>
+      </section>
+
+      <section class="expertise-section" aria-labelledby="expertiseTitle">
+        <div class="section-heading"><div><span class="section-kicker">NOS PÔLES D'EXPERTISE</span><h2 id="expertiseTitle">Des solutions, à la mesure de vos échanges.</h2></div></div>
+        <div class="expertise-grid">
+          <button type="button" class="expertise-card" data-navigate="language"><span class="expertise-category">SUPPORT CLIENT &amp; BPO</span><strong>Une équipe à votre écoute.</strong><p>Gestion d'appels entrants et sortants 24/7</p><span class="expertise-arrow" aria-hidden="true">→</span></button>
+          <button type="button" class="expertise-card" data-navigate="language"><span class="expertise-category">INTERPRÉTATION OPI / VRI</span><strong>La précision du dialogue.</strong><p>Interprétation médicale, juridique et commerciale FR/EN/HT</p><span class="expertise-arrow" aria-hidden="true">→</span></button>
+          <button type="button" class="expertise-card" data-navigate="language"><span class="expertise-category">TÉLÉCONSULTATION À LA MINUTE</span><strong>Un conseil, sans détour.</strong><p>Paiement instantané MonCash &amp; NatCash sans engagement</p><span class="expertise-arrow" aria-hidden="true">→</span></button>
+          <button type="button" class="expertise-card" data-navigate="education"><span class="expertise-category">ACADÉMIES &amp; CERTIFICATIONS</span><strong>Les compétences de demain.</strong><p>Formations en direct aux métiers de la relation client</p><span class="expertise-arrow" aria-hidden="true">→</span></button>
+        </div>
+      </section>
+
+      <section class="console-card legacy-console" aria-label="Console d'appel, agents disponibles">
           <div class="live-widget-head">
-            <strong>Console d'appel — agents disponibles</strong>
-            <span id="agentsOnlineCount">3 en ligne</span>
+            <strong>Console d'appel</strong>
+            <span id="agentsOnlineCount">Annuaire</span>
           </div>
-          <div id="liveAgentsList">
+          <div id="liveAgentsList" hidden>
             <div class="live-agent-row">
               <div class="live-agent-avatar">A</div>
               <div class="live-agent-info"><strong>Alicia M.</strong><small>Support &amp; Conseil</small></div>
@@ -154,8 +181,11 @@
               <button type="button" class="live-agent-call" data-agent-index="2" data-action="call-agent">Appeler</button>
             </div>
           </div>
-        </aside>
-      </div>
+      </section>
+
+      <section class="trust-band" aria-label="Garanties Bal'Art Connect">
+        <span>MONCASH &amp; NATCASH</span><span>APPELS AUDIO / VIDÉO</span><span>MINUTES PROTÉGÉES</span><span>ÉQUIPE LOCALE</span>
+      </section>
 
       <section class="plans-section" id="plansSection">
         <div class="section-heading">
@@ -209,6 +239,58 @@
           </article>
         </div>
       </section>
+
+      <section class="home-academy-section">
+        <div class="academy-feature-copy"><span class="section-kicker">BAL'ART ACADEMY / FORMATION CONTINUE</span><h2>Le talent local,<br />prêt pour le monde.</h2><p>Des formations en direct aux métiers de la relation client, de l'interprétation et des opérations BPO.</p><button class="btn-call-primary" type="button" data-navigate="education">Découvrir les formations <span aria-hidden="true">→</span></button></div>
+        <div class="academy-feature-mark" aria-hidden="true"><span>BA</span><i>ACADEMY</i><b>FORMATION · OPÉRATIONS · LANGUES</b></div>
+      </section>
+
+      <section class="faq-section">
+        <div class="section-heading"><div><span class="section-kicker">BESOIN DE SAVOIR</span><h2>Questions fréquentes</h2></div></div>
+        <div class="faq-list">
+          <details><summary>Comment démarrer un appel ?</summary><p>Choisissez un forfait, saisissez votre numéro haïtien, puis sélectionnez MonCash ou NatCash. Le ticket et les minutes sont activés après confirmation.</p></details>
+          <details><summary>Dois-je créer un compte ?</summary><p>Non. Un numéro de téléphone suffit pour acheter un forfait et rejoindre la salle d'appel.</p></details>
+          <details><summary>Que devient mon solde si l'appel coupe ?</summary><p>Le solde de minutes du ticket est conservé. Utilisez « Reprendre un appel » avec le même numéro pour le consulter.</p></details>
+          <details><summary>Comment devenir agent ou formateur ?</summary><p>Écrivez à l'équipe Recrutement &amp; Académie depuis la page Contact.</p></details>
+        </div>
+      </section>
+    </section>
+
+    <section id="view-language" class="view page-view">
+      <div class="page-heading"><span class="section-kicker">BAL'ART CONNECT · EN DIRECT</span><h1>Agents &amp; téléconsultation</h1><p>Trouvez votre interlocuteur par langue et domaine d'expertise.</p></div>
+      <div class="directory-toolbar"><label>Langue<select id="agentLanguageFilter"><option value="all">Toutes les langues</option><option value="FR">Français</option><option value="EN">English</option><option value="HT">Kreyòl</option><option value="ES">Español</option></select></label><label>Spécialité<select id="agentSpecialtyFilter"><option value="all">Toutes les spécialités</option></select></label><span id="agentDirectoryCount" class="directory-count"></span></div>
+      <div id="agentDirectory" class="agent-directory-grid"></div>
+      <div class="call-entry-band"><div><span class="section-kicker">PRÊT À ÉCHANGER ?</span><h2>Un appel, tout de suite.</h2><p>Choisissez un forfait prépayé et payez avec MonCash ou NatCash.</p></div><button type="button" class="btn-call-primary" data-action="open-payment">Choisir un forfait</button></div>
+    </section>
+
+    <section id="view-education" class="view page-view">
+      <div class="page-heading"><span class="section-kicker">BAL'ART ACADEMY</span><h1>Apprendre, pratiquer, évoluer.</h1><p>Formations et sessions diffusées par la communauté Bal'Art.</p></div>
+      <div id="courseCatalog" class="course-catalog-grid"><div class="empty-state">Chargement des formations…</div></div>
+    </section>
+
+    <section id="view-team" class="view page-view">
+      <div class="page-heading"><span class="section-kicker">LES ARCHITECTES</span><h1>Une vision, trois expertises.</h1><p>Les personnes qui construisent Bal'Art Connect et font avancer sa mission.</p></div>
+      <div class="team-grid">
+        <article class="team-member"><span class="team-index">01 / DIRECTION</span><h2>Ansy Luckens Brizard</h2><p>Fondateur &amp; PDG (CEO) | Directeur des Opérations BPO &amp; Interprétation OPI/VRI (EN/FR/HT)</p><a href="tel:+50935321755">+509 3532-1755</a><a href="mailto:luckensansyb@gmail.com">luckensansyb@gmail.com</a></article>
+        <article class="team-member"><span class="team-index">02 / INGÉNIERIE</span><h2>Mulet Obed</h2><p>Systems &amp; Core Software Engineer | C11, Rust &amp; Cyber-Defensive Architectures (Co-Architecte de la plateforme)</p><a href="tel:+50933889152">+509 3388-9152</a><a href="mailto:geniusalgorithm35@gmail.com">geniusalgorithm35@gmail.com</a></article>
+        <article class="team-member"><span class="team-index">03 / ARCHITECTURE</span><h2>Sylvain Jhammy</h2><p>Strategic Systems Architect | Enterprise &amp; Solutions Architect (Co-Architecte de la plateforme)</p><a href="tel:+50942602051">+509 4260-2051</a><a href="mailto:jhamsecretwarskaizoku@gmail.com">jhamsecretwarskaizoku@gmail.com</a></article>
+      </div>
+    </section>
+
+    <section id="view-contact" class="view page-view">
+      <div class="page-heading"><span class="section-kicker">NOUS JOINDRE</span><h1>Parlons de votre projet.</h1><p>Une équipe, plusieurs expertises. Nous sommes là pour vous répondre.</p></div>
+      <div class="contact-departments">
+        <a href="mailto:luckensansyb@gmail.com" class="contact-department"><span>01</span><strong>Direction Générale</strong><small>Stratégie, partenariats et opérations</small><b>Écrire à la direction ↗</b></a>
+        <a href="https://wa.me/50935321755" target="_blank" rel="noopener noreferrer" class="contact-department"><span>02</span><strong>Téléconsultation &amp; Support 24/7</strong><small>Appels, forfaits et assistance client</small><b>Ouvrir WhatsApp ↗</b></a>
+        <a href="mailto:geniusalgorithm35@gmail.com" class="contact-department"><span>03</span><strong>Ingénierie &amp; Sécurité</strong><small>Architecture et sécurité de la plateforme</small><b>Écrire à l'ingénierie ↗</b></a>
+        <a href="mailto:luckensansyb@gmail.com?subject=Recrutement%20Bal'Art%20Academy" class="contact-department"><span>04</span><strong>Recrutement Agents &amp; Académie</strong><small>Rejoindre l'équipe ou proposer une formation</small><b>Nous rejoindre ↗</b></a>
+      </div>
+      <div class="contact-hq-grid"><section class="hq-panel"><span class="section-kicker">SIÈGE SOCIAL</span><h2>MEYOTTE 35</h2><p>Rue Corlette / Pétion-Ville<br />Haïti</p><div class="hq-open"><i></i> Ouvert 24h/24, 7j/7</div><a class="btn-call-primary contact-whatsapp" href="https://wa.me/50935321755" target="_blank" rel="noopener noreferrer">Contacter sur WhatsApp</a></section><form id="contactForm" class="contact-form"><span class="section-kicker">MESSAGE DIRECT</span><h2>Écrivez-nous</h2><label>Votre nom<input name="name" type="text" autocomplete="name" required /></label><label>Votre adresse e-mail<input name="email" type="email" autocomplete="email" required /></label><label>Département<select name="department"><option>Direction Générale</option><option>Téléconsultation &amp; Support</option><option>Ingénierie &amp; Sécurité</option><option>Recrutement Agents &amp; Académie</option></select></label><label>Votre message<textarea name="message" rows="4" required></textarea></label><button class="btn-call-primary" type="submit">Préparer le message</button><p id="contactFormStatus" class="form-status" aria-live="polite"></p></form></div>
+    </section>
+
+    <section id="view-legal" class="view page-view legal-view">
+      <div class="page-heading"><span class="section-kicker">BAL'ART CONNECT</span><h1>Mentions légales &amp; confidentialité</h1><p>Informations sur l'éditeur et les données utilisées pour le service.</p></div>
+      <article class="legal-copy"><h2>Éditeur</h2><p>Bal'Art Connect, MEYOTTE 35, Rue Corlette, Pétion-Ville, Haïti. Contact : <a href="mailto:luckensansyb@gmail.com">luckensansyb@gmail.com</a>.</p><h2>Données et appels</h2><p>Les informations nécessaires à l'authentification, aux inscriptions, aux tickets de paiement et à la continuité des appels sont traitées par la plateforme pour fournir ses services. Les données de paiement affichées dans l'environnement Sandbox ne constituent pas une transaction financière réelle.</p><h2>Confidentialité</h2><p>Les informations de compte et les numéros transmis pour un ticket sont utilisés pour gérer les services demandés. N'envoyez pas d'informations sensibles dans le chat d'appel.</p><h2>Vos demandes</h2><p>Pour toute question relative à vos données, contactez la Direction Générale à <a href="mailto:luckensansyb@gmail.com">luckensansyb@gmail.com</a>.</p></article>
     </section>
 
     <section id="view-agent" class="view agent-console" hidden>
@@ -264,7 +346,6 @@
       </div>
     </section>
 
-    <section id="view-language" class="view"></section>
     <section id="view-admin" class="view"></section>
 
     <div id="callConsole" class="card call-console" hidden>
@@ -304,9 +385,36 @@
     <div id="dynamicSections"></div>
   </main>
 
+  <section class="prefooter-banner" aria-label="Choisir un service Bal'Art Connect">
+    <div><span class="section-kicker">UN PROJET EN TÊTE ?</span><h2>Construisons votre dispositif relation client.</h2></div>
+    <label for="quickPathSelect">Par où commencer ?
+      <select id="quickPathSelect">
+        <option value="">Sélectionner un parcours</option>
+        <option value="language">Parler à un agent maintenant</option>
+        <option value="contact">Externaliser mon support client</option>
+        <option value="education">Suivre une formation</option>
+        <option value="contact">Contacter la direction</option>
+      </select>
+    </label>
+  </section>
+
+  <footer class="site-footer">
+    <div class="footer-main">
+      <div class="footer-brand">
+        <div class="footer-brand-lockup"><span id="footerLogo" class="nav-logo"></span><span>Bal'Art <span class="brand-accent">Connect</span></span></div>
+        <p>Téléconsultation et interprétation à la demande. Une connexion humaine, partout en Haïti.</p>
+        <address>MEYOTTE 35, Rue Corlette<br />Pétion-Ville, Haïti<br /><strong>Ouvert 24h/24, 7j/7</strong><br /><a href="tel:+50935321755">+509 3532-1755</a></address>
+      </div>
+      <div class="footer-column"><h3>Explorer</h3><button type="button" data-navigate="home">Accueil</button><button type="button" data-navigate="language">Agents en Direct</button><button type="button" data-navigate="education">Formations</button></div>
+      <div class="footer-column"><h3>Bal'Art</h3><button type="button" data-navigate="team">Direction</button><button type="button" data-navigate="contact">Contact</button><button type="button" data-navigate="legal">Mentions légales &amp; confidentialité</button></div>
+      <div class="footer-column"><h3>Nous joindre</h3><a href="tel:+50935321755">+509 3532-1755</a><a href="mailto:luckensansyb@gmail.com">Direction générale</a><a href="https://wa.me/50935321755" target="_blank" rel="noopener noreferrer">WhatsApp support</a></div>
+    </div>
+    <div class="footer-legal"><span>© <span id="footerYear"></span> Bal'Art Connect · Pétion-Ville, Haïti</span><button type="button" data-navigate="legal">Confidentialité &amp; mentions légales</button></div>
+  </footer>
+
   <div id="toastContainer" class="toast-container"></div>
 
   <script src="balart_3d_engine.js?v=1"></script>
-  <script src="app.js?v=6"></script>
+  <script src="app.js?v=7"></script>
 </body>
 </html>

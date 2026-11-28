@@ -6,7 +6,9 @@ function renderHome() {
 }
 function renderLiveAgents() {
   var count = qs('#agentsOnlineCount');
-  if (count) count.textContent = AGENTS.length + ' en ligne';
+  if (count) count.textContent = AGENTS.length + ' profils';
+  var list = qs('#homeAgentsList');
+  if (list) list.innerHTML = AGENTS.map(renderAgentCard).join('');
 }
 function renderPlans() {
   if (!qs('#plansGrid')) return;
@@ -22,7 +24,93 @@ function checkSavedMinutes() {
     }
   } catch (e) {}
 }
-// BAL'ART TeleConsult — Frontend Unifié
+function renderAgentCard(agent, index) {
+  var rating = '<span class="new-agent-badge">Nouvel Agent Vérifié</span>';
+  return '<article class="agent-card">'
+    + '<div class="agent-card-top"><span class="agent-avatar" aria-hidden="true">' + esc(agent.name.charAt(0)) + '</span>'
+    + '<div class="agent-card-identity"><strong>' + esc(agent.name) + '</strong><small>' + esc(agent.role) + '</small></div>'
+    + '<span class="agent-state pending"><i></i>À confirmer</span></div>'
+    + '<p class="agent-card-description">' + esc((agent.specialties || []).join(' · ')) + '</p>'
+    + '<div class="agent-card-meta"><span class="agent-languages">' + esc((agent.languages || []).join(' · ')) + '</span><span class="agent-price">' + esc(agent.price) + ' HTG/min</span></div>'
+    + '<div class="agent-card-meta"><span>' + rating + '</span><span class="agent-languages">Disponibilité à confirmer</span></div>'
+    + '<button type="button" class="btn-call-primary" data-action="call-agent" data-agent-index="' + index + '">Choisir un forfait</button></article>';
+}
+function renderAgentDirectory() {
+  var directory = qs('#agentDirectory');
+  var languageFilter = qs('#agentLanguageFilter');
+  var specialtyFilter = qs('#agentSpecialtyFilter');
+  if (!directory) return;
+  var language = languageFilter ? languageFilter.value : 'all';
+  var specialty = specialtyFilter ? specialtyFilter.value : 'all';
+  var matches = AGENTS.filter(function(agent){
+    return (language === 'all' || agent.languages.indexOf(language) !== -1)
+      && (specialty === 'all' || agent.specialties.indexOf(specialty) !== -1);
+  });
+  var count = qs('#agentDirectoryCount');
+  if (count) count.textContent = matches.length + ' profil(s) · disponibilité non connectée';
+  directory.innerHTML = matches.length
+    ? matches.map(function(agent){ return renderAgentCard(agent, AGENTS.indexOf(agent)); }).join('')
+    : '<div class="empty-state">Aucun agent ne correspond à ces filtres.</div>';
+}
+function initAgentFilters() {
+  var specialtyFilter = qs('#agentSpecialtyFilter');
+  if (specialtyFilter) {
+    var specialties = [];
+    AGENTS.forEach(function(agent){ agent.specialties.forEach(function(specialty){ if (specialties.indexOf(specialty) === -1) specialties.push(specialty); }); });
+    specialtyFilter.innerHTML = '<option value="all">Toutes les spécialités</option>' + specialties.map(function(specialty){
+      return '<option value="' + esc(specialty) + '">' + esc(specialty) + '</option>';
+    }).join('');
+  }
+  ['#agentLanguageFilter', '#agentSpecialtyFilter'].forEach(function(selector){
+    var filter = qs(selector);
+    if (filter) filter.addEventListener('change', renderAgentDirectory);
+  });
+}
+function renderLanguage() { renderAgentDirectory(); }
+function renderEducation() {
+  var catalog = qs('#courseCatalog');
+  if (!catalog) return;
+  catalog.innerHTML = '<div class="empty-state">Chargement des formations…</div>';
+  fetch('/api/courses', {credentials:'same-origin'}).then(function(response){
+    if (!response.ok) throw new Error('Catalogue temporairement indisponible.');
+    return response.json();
+  }).then(function(courses){
+    state.courses = Array.isArray(courses) ? courses : [];
+    catalog.innerHTML = state.courses.length ? state.courses.map(function(course){
+      var live = Number(course.stream_live) === 1;
+      var price = Number(course.price) > 0 ? Number(course.price).toLocaleString('fr-HT') + ' HTG' : 'Gratuit';
+      return '<article class="course-card"><div class="course-card-top"><span class="course-tier">' + esc(course.tier || 'formation') + '</span>'
+        + (live ? '<span class="course-live">En direct</span>' : '') + '</div><h2>' + esc(course.title) + '</h2>'
+        + '<p>' + esc(course.description || 'Détails de la formation à venir.') + '</p><div class="course-card-footer"><span class="course-price">' + esc(price) + '</span>'
+        + '<button type="button" class="primary" data-action="enroll-course" data-course-id="' + esc(course.id) + '">S’inscrire</button></div></article>';
+    }).join('') : '<div class="empty-state">Aucune formation publiée pour le moment.</div>';
+  }).catch(function(error){ catalog.innerHTML = '<div class="empty-state">' + esc(error.message) + '</div>'; });
+}
+function enrollCourse(courseId) {
+  if (!currentUser) { openAuthModal('login'); return; }
+  api('/api/courses/' + encodeURIComponent(courseId) + '/enroll', {
+    method:'POST', body:JSON.stringify({user_handle:currentUser.handle})
+  }).then(function(){ toast('Inscription enregistrée.', 'success'); })
+    .catch(function(error){ toast(error.message, 'danger'); });
+}
+function handleContactSubmit(event) {
+  event.preventDefault();
+  var data = new FormData(event.currentTarget);
+  var destinations = {
+    'Direction Générale': 'luckensansyb@gmail.com',
+    'Téléconsultation & Support': 'luckensansyb@gmail.com',
+    'Ingénierie & Sécurité': 'geniusalgorithm35@gmail.com',
+    'Recrutement Agents & Académie': 'luckensansyb@gmail.com'
+  };
+  var department = data.get('department');
+  var subject = '[' + department + '] Message Bal\'Art Connect';
+  var body = 'Nom : ' + data.get('name') + '\nE-mail : ' + data.get('email') + '\nDépartement : ' + department + '\n\n' + data.get('message');
+  var status = qs('#contactFormStatus');
+  if (status) status.textContent = 'Ouverture de votre application de messagerie…';
+  window.location.href = 'mailto:' + (destinations[department] || destinations['Direction Générale'])
+    + '?subject=' + encodeURIComponent(subject) + '&body=' + encodeURIComponent(body);
+}
+// Bal'Art Connect — Frontend
 'use strict';
 
 var SESSION_KEY = 'balart_session_v2';
@@ -35,7 +123,10 @@ var state = {
 
 var NAV_ITEMS = [
   { id: 'home', label: 'Accueil', view: 'home' },
-  { id: 'agent', label: 'Espace Agent', view: 'agent' }
+  { id: 'language', label: 'Agents en Direct', view: 'language' },
+  { id: 'education', label: 'Formations', view: 'education' },
+  { id: 'team', label: 'Direction', view: 'team' },
+  { id: 'contact', label: 'Contact', view: 'contact' }
 ];
 
 var PLANS = [
@@ -45,9 +136,9 @@ var PLANS = [
 ];
 
 var AGENTS = [
-  { name: 'Alicia M.', role: 'Support & Conseil', price: 25 },
-  { name: 'Jean-David', role: 'Assistance Technique', price: 25 },
-  { name: 'Clara B.', role: 'Service Client', price: 25 }
+  { name: 'Alicia M.', role: 'Support & Conseil', price: 25, languages: ['FR', 'HT'], specialties: ['Support client'] },
+  { name: 'Jean-David', role: 'Assistance Technique', price: 25, languages: ['FR', 'EN'], specialties: ['Assistance technique'] },
+  { name: 'Clara B.', role: 'Service Client', price: 25, languages: ['HT', 'ES'], specialties: ['Service client'] }
 ];
 
 var currentUser = null;
@@ -71,6 +162,15 @@ var TRANSLATIONS = {
     'Paiement instantané MonCash & NatCash': 'Instant MonCash & NatCash payment',
     'Protection anti-coupure': 'Anti-disconnection protection', 'Disponible': 'Available', 'Appeler': 'Call',
     'Démarrer votre consultation': 'Start your consultation', 'Lancer l\'appel': 'Start call'
+  },
+  es: {
+    'Appeler un conseiller': 'Llamar a un asesor', 'Voir les forfaits': 'Ver planes',
+    'Espace Agent': 'Área de agente', 'Forfaits d\'appel prépayés': 'Planes de llamadas prepagadas',
+    'Choisissez votre volume de minutes. Paiement en HTG, sans engagement.': 'Elija sus minutos. Pago en HTG, sin compromiso.',
+    'Garanties Fintech': 'Garantías Fintech', 'Zéro inscription requise': 'Sin registro',
+    'Paiement instantané MonCash & NatCash': 'Pago instantáneo MonCash y NatCash',
+    'Protection anti-coupure': 'Protección contra desconexiones', 'Disponible': 'Disponible', 'Appeler': 'Llamar',
+    'Démarrer votre consultation': 'Iniciar consulta', 'Lancer l\'appel': 'Iniciar llamada'
   }
 };
 
@@ -120,11 +220,15 @@ function api(path, options) {
 }
 function renderLogo(size) {
   var s = size || 40;
-  return '<svg width="'+s+'" height="'+s+'" viewBox="0 0 40 40" fill="none" xmlns="http://www.w3.org/2000/svg"><rect width="40" height="40" rx="10" fill="#10B981"/><path d="M10 20 L18 28 L30 12" stroke="white" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+  return '<span class="brand-monogram" style="--monogram-size:'+s+'px" role="img" aria-label="Bal\'Art Connect">BA</span>';
 }
 function initTopBar() {
   var logo = qs('#navLogo');
   if (logo) logo.innerHTML = renderLogo(40);
+  var footerLogo = qs('#footerLogo');
+  var authLogo = qs('#authModalLogo');
+  if (footerLogo) footerLogo.innerHTML = renderLogo(34);
+  if (authLogo) authLogo.innerHTML = renderLogo(48);
   var nav = qs('#mainNav');
   if (nav) {
     nav.innerHTML = '';
@@ -142,12 +246,19 @@ function initTopBar() {
   qsa('.auth-toggle-btn').forEach(function(b){ b.addEventListener('click', function(){ updateAuthModalMode(b.dataset.mode); }); });
   qs('#authForm').addEventListener('submit', handleAuthSubmit);
   qs('#loginBtn').addEventListener('click', function(){
-    switchView('agent');
+    if (currentUser) switchView('agent');
+    else openAuthModal('login');
   });
   qs('#logoutBtn').addEventListener('click', doLogout);
+  qs('#agentLogoutBtn').addEventListener('click', doLogout);
+  qs('#agentLoginForm').addEventListener('submit', handleAgentLoginSubmit);
+  qs('#contactForm').addEventListener('submit', handleContactSubmit);
+  initAgentFilters();
+  qs('#quickPathSelect').addEventListener('change', function(event){
+    if (event.target.value) switchView(event.target.value);
+  });
   qs('#langSelect').addEventListener('change', function(e){
     applyLanguage(e.target.value);
-    if (currentUser) api('/api/auth/me', {method:'PUT', body:JSON.stringify({lang:e.target.value})}).catch(function(){ });
   });
   qs('#payMonCash').addEventListener('click', function(){ selectProvider('moncash'); });
   qs('#payNatCash').addEventListener('click', function(){ selectProvider('natcash'); });
@@ -212,17 +323,20 @@ function refreshTopBar() {
     if (userRoleBadge) userRoleBadge.textContent = currentUser.role;
     if (userPill) userPill.hidden = false;
     if (moncashPill) moncashPill.hidden = false;
-    if (loginBtn) { loginBtn.textContent = 'Espace Agent'; loginBtn.classList.add('btn-agent-access'); }
+    if (loginBtn) { loginBtn.textContent = 'Console Agent'; loginBtn.classList.add('btn-agent-access'); }
   } else {
     if (userPill) userPill.hidden = true;
     if (moncashPill) moncashPill.hidden = true;
-    if (loginBtn) { loginBtn.textContent = 'Espace Agent'; loginBtn.classList.add('btn-agent-access'); }
+    if (loginBtn) { loginBtn.textContent = 'Espace Agent / Connexion'; loginBtn.classList.add('btn-agent-access'); }
   }
   qsa('#mainNav button').forEach(function(b){
     b.classList.toggle('active', b.dataset.view === state.activeView);
   });
 }
-function switchView(name) {
+function switchView(name, updateHistory) {
+  if (!qs('#view-' + name)) name = 'home';
+  if (updateHistory !== false && location.hash !== '#view-' + name) history.pushState({view:name}, '', '#view-' + name);
+  qs('#app').classList.toggle('home-active', name === 'home');
   qsa('#app > .view').forEach(function(v){
     var active = v.id === 'view-' + name;
     v.hidden = !active;
@@ -231,10 +345,13 @@ function switchView(name) {
   state.activeView = name;
   refreshTopBar();
   renderActiveView(name);
+  window.scrollTo({top:0, behavior:'smooth'});
 }
 function renderActiveView(name) {
   if (name === 'home') renderHome();
   else if (name === 'agent') renderAgentView();
+  else if (name === 'language') renderLanguage();
+  else if (name === 'education') renderEducation();
 }
 /* ---------- Agent View ---------- */
 function applyLanguage(lang) {
@@ -326,16 +443,35 @@ function loadAndRenderAgentCalls() {
 }
 
 function renderAgentView() {
-  var status = qs('#agentStatus');
-  var welcome = qs('#agentWelcome');
-  if (currentUser && (currentUser.role === 'superadmin' || currentUser.role === 'teacher')) {
-    if (status) { status.textContent = 'EN LIGNE'; status.style.background = 'var(--emerald-soft)'; status.style.color = 'var(--emerald-dark)'; }
-    if (welcome) welcome.textContent = 'Bienvenue ' + esc(currentUser.handle) + ', vous êtes connecté en tant que conseiller.';
-  } else {
-    if (status) { status.textContent = 'HORS LIGNE'; status.style.background = ''; status.style.color = ''; }
-    if (welcome) welcome.textContent = 'Connectez-vous pour accéder à votre console d’agent.';
+  var authorized = currentUser && (currentUser.role === 'superadmin' || currentUser.role === 'teacher');
+  var prompt = qs('#agentLoginPrompt');
+  var consoleView = qs('#agentConsole');
+  var welcome = qs('#agentWelcomeMsg');
+  if (prompt) prompt.hidden = !!authorized;
+  if (consoleView) consoleView.hidden = !authorized;
+  if (welcome) {
+    welcome.hidden = !authorized;
+    if (authorized) qs('#agentNameDisplay').textContent = currentUser.handle;
   }
-  loadAndRenderAgentCalls();
+  if (authorized) loadAndRenderAgentCalls();
+}
+function handleAgentLoginSubmit(event) {
+  event.preventDefault();
+  var error = qs('#agentLoginError');
+  var handle = qs('#agentLoginId').value.trim();
+  var password = qs('#agentLoginPassword').value;
+  if (!handle || !password) return;
+  api('/api/auth/login', {method:'POST', body:JSON.stringify({handle:handle, password:password})})
+    .then(function(user){
+      if (user.role !== 'superadmin' && user.role !== 'teacher') throw new Error('Cet espace est réservé aux agents autorisés.');
+      currentUser = user;
+      saveSession(user);
+      if (error) error.hidden = true;
+      refreshTopBar();
+      renderAgentView();
+    }).catch(function(loginError){
+      if (error) { error.textContent = loginError.message; error.hidden = false; }
+    });
 }
 /* ---------- Call Console ---------- */
 function startCall(plan) {
@@ -509,17 +645,23 @@ function handleCallWebSocketMessage(data) {
     appendCallChatMessage(data.handle || 'Conseiller', data.text, false);
   }
 }
+function routeFromHash() {
+  var route = location.hash.indexOf('#view-') === 0 ? location.hash.slice(6) : 'home';
+  return qs('#view-' + route) ? route : 'home';
+}
 function bootstrap() {
   initTopBar();
   initGlobalClickDelegation();
+  window.addEventListener('popstate', function(){ switchView(routeFromHash(), false); });
+  var footerYear = qs('#footerYear');
+  if (footerYear) footerYear.textContent = String(new Date().getFullYear());
   restoreSession();
   var savedLang = null;
   try { savedLang = localStorage.getItem('balart_language'); } catch (e) {}
   var langSelect = qs('#langSelect');
   if (savedLang && langSelect) langSelect.value = savedLang;
   if (savedLang) applyLanguage(savedLang);
-  renderHome();
-  refreshTopBar();
+  switchView(routeFromHash(), false);
   connectCallWebSocket();
 }
 
@@ -654,17 +796,23 @@ function initGlobalClickDelegation() {
     var button = event.target.closest('button');
     if (!button) return;
 
-    if (button.id === 'btnCallNow' || button.id === 'btnCallAdvisor' || button.dataset.action === 'call-agent') {
+    if (button.dataset.navigate) { switchView(button.dataset.navigate); return; }
+    if (button.id === 'btnCallNow') { switchView('language'); return; }
+    if (button.id === 'btnCallAdvisor' || button.dataset.action === 'call-agent') {
       openPaymentModal('standard');
       return;
     }
+    if (button.dataset.action === 'open-payment') { openPaymentModal('standard'); return; }
+    if (button.dataset.action === 'enroll-course') { enrollCourse(button.dataset.courseId); return; }
+    if (button.id === 'btnSeeTraining') { switchView('education'); return; }
     if (button.id === 'btnSeePlans' || button.id === 'btnViewPlans') {
       var plans = qs('#plansSection');
       if (plans) plans.scrollIntoView({behavior:'smooth', block:'start'});
       return;
     }
-    if (button.id === 'loginBtn' || button.id === 'btnAgentLogin' || button.dataset.view === 'agent') {
-      switchView('agent');
+    if (button.id === 'btnAgentLogin' || button.dataset.view === 'agent') {
+      if (currentUser) switchView('agent');
+      else openAuthModal('login');
       return;
     }
     if (button.dataset.action === 'choose-plan' || button.dataset.planAmount || button.dataset.planMinutes || (button.dataset.plan && button.classList.contains('plan-card'))) {
