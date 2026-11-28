@@ -35,11 +35,24 @@
   --radius-sm: 10px;
   --shadow: 0 20px 50px rgba(15, 23, 42, 0.06);
   --shadow-lg: 0 30px 90px rgba(15, 23, 42, 0.08);
+
+  /* ===== Greffe visuelle sandbox Pop (frontend-obed) — design uniquement ===== */
+  --pop-bg: #050507;
+  --pop-card: #0D0E14;
+  --pop-border: rgba(255, 255, 255, 0.08);
+  --pop-purple: #8B5CF6;
+  --pop-accent: #7C3AED;
+  --pop-positive: #00F59B;
 }
 
 [hidden] { display: none !important; }
 
 * { box-sizing: border-box; }
+
+html {
+  scroll-behavior: smooth;
+  scroll-padding-top: 100px;
+}
 
 html, body {
   margin: 0;
@@ -80,12 +93,14 @@ canvas#bg-3d-canvas {
   -webkit-backdrop-filter: blur(16px);
   border-bottom: 1px solid var(--border);
 }
+.topbar { min-height: 76px; background: rgba(5, 5, 7, 0.86); border-bottom: 1px solid var(--pop-border); backdrop-filter: blur(18px); -webkit-backdrop-filter: blur(18px); }
 
 .topbar-left { display: flex; align-items: center; gap: 12px; }
 .nav-logo { width: 40px; height: 40px; flex-shrink: 0; }
 .brand-lockup { display: flex; flex-direction: column; line-height: 1.15; }
 .brand-title { font-weight: 800; font-size: 1.05rem; letter-spacing: -0.03em; color: var(--ink); white-space: nowrap; }
-.brand-accent { color: var(--emerald-dark); }
+.brand-title, h1, h2, h3, h4 { color: #F7F7FB; }
+.brand-accent { color: #A78BFA; }
 .brand-sub { font-size: 0.68rem; font-weight: 800; color: var(--muted); text-transform: uppercase; letter-spacing: 0.08em; }
 
 .topbar-center { display: flex; align-items: center; gap: 12px; flex: 1; justify-content: center; }
@@ -119,6 +134,13 @@ canvas#bg-3d-canvas {
 }
 .main-nav button:hover { background: rgba(16, 185, 129, 0.06); color: var(--ink); }
 .main-nav button.active { background: var(--emerald-soft); color: var(--emerald-dark); border-color: var(--emerald-border); }
+.main-nav button { color: #898B9A; border-radius: 7px; transition: 0.18s ease; }
+.main-nav button:hover, .main-nav button.active {
+  color: #F7F7FB;
+  background: rgba(255, 255, 255, 0.055);
+  border-color: var(--pop-border);
+}
+.main-nav button.active { box-shadow: inset 0 -2px #8B5CF6; }
 
 .topbar-right { display: flex; align-items: center; gap: 8px; }
 .lang-select {
@@ -179,6 +201,18 @@ canvas#bg-3d-canvas {
   box-shadow: 0 8px 20px rgba(16, 185, 129, 0.18);
 }
 .btn-agent-access:hover { filter: brightness(0.96); }
+.btn-agent-access, button.primary, .btn-call-primary {
+  background: linear-gradient(110deg, #7C3AED, #6D28D9) !important;
+  border: 1px solid rgba(255, 255, 255, 0.12) !important;
+  color: #fff !important;
+  border-radius: 7px !important;
+  box-shadow: 0 10px 28px rgba(124, 58, 237, 0.20) !important;
+  transition: 0.16s ease;
+}
+.btn-agent-access:hover, button.primary:hover, .btn-call-primary:hover {
+  background: #8B5CF6 !important;
+  transform: translateY(-1px);
+}
 
 /* ---------- Shell & Modals ---------- */
 .app-shell {
@@ -187,6 +221,7 @@ canvas#bg-3d-canvas {
   margin: 0 auto;
   background: transparent;
 }
+.app-shell { background: transparent; }
 .view { display: none; animation: fadeIn 0.22s ease; }
 .view.active { display: block; }
 @keyframes fadeIn { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: translateY(0); } }
@@ -194,6 +229,7 @@ canvas#bg-3d-canvas {
 .auth-modal { position: fixed; inset: 0; z-index: 10050; display: flex; align-items: center; justify-content: center; padding: 20px; }
 .auth-modal[hidden] { display: none !important; }
 .auth-modal-backdrop { position: absolute; inset: 0; background: rgba(15, 23, 42, 0.42); backdrop-filter: blur(8px); }
+.auth-modal-backdrop, .modal-backdrop { background: rgba(0,0,0,.76) !important; }
 .auth-modal-box {
   position: relative;
   z-index: 1;
@@ -213,7 +249,7 @@ canvas#bg-3d-canvas {
 .auth-modal-close { position: absolute; top: 12px; right: 14px; border: 1px solid var(--border); background: var(--bg-subtle); width: 30px; height: 30px; border-radius: 50%; color: var(--ink); cursor: pointer; }
 .auth-toggle { display: flex; background: var(--bg-subtle); border-radius: 999px; padding: 4px; margin: 14px 0 18px; gap: 4px; }
 .auth-toggle-btn { flex: 1; border: none; background: transparent; padding: 8px 10px; border-radius: 999px; font-weight: 800; cursor: pointer; color: var(--muted); }
-.auth-toggle-btn.active { background: var(--emerald); color: #fff; }
+.auth-toggle-btn.active { background: #7C3AED; color: #fff; }
 .auth-field { display: block; text-align: left; font-size: .8rem; font-weight: 700; color: var(--ink-secondary); }
 .auth-field input { margin-top: 6px; }
 .auth-error { background: rgba(239, 68, 68, 0.08); color: #B91C1C; border: 1px solid rgba(239, 68, 68, 0.20); border-radius: 8px; padding: 9px 12px; font-size: .82rem; text-align: left; }
@@ -259,14 +295,27 @@ button.ghost.small { padding: 5px 11px; font-size: .76rem; border-radius: 999px;
   gap: 34px;
   align-items: center;
   position: relative;
-  border: 1px solid #E2E8F0;
-  border-radius: 16px;
+  border: 1px solid var(--pop-border);
+  border-radius: 10px;
   padding: 110px 44px 48px;
   background:
     radial-gradient(circle at 82% 20%, rgba(16, 185, 129, 0.08), transparent 26%),
     #FFFFFF;
   box-shadow: 0 20px 50px rgba(15, 23, 42, 0.08);
   overflow: hidden;
+}
+.hero-grid::before {
+  content: '';
+  position: absolute;
+  z-index: 0;
+  right: 0;
+  top: 0;
+  bottom: 0;
+  width: 40%;
+  background:
+    linear-gradient(90deg, #08090D 0%, rgba(8,9,13,.25) 70%),
+    url('/assets/agent-balart-hero.png') center 20% / cover no-repeat;
+  opacity: 0.70;
 }
 .console-card {
   background: #FFFFFF;
@@ -323,7 +372,7 @@ button.ghost.small { padding: 5px 11px; font-size: .76rem; border-radius: 999px;
 .call-room-header small { color: var(--muted); }
 .call-chat-panel { background: #FFFFFF; border: 1px solid #E2E8F0; }
 .call-chat-message { background: var(--bg-subtle); color: var(--ink); }
-.call-chat-message.mine { background: var(--emerald); color: #FFFFFF; }
+.call-chat-message.mine { background: #7C3AED; color: #fff; }
 .call-chat-form input { background: #FFFFFF; border-color: #CBD5E1; color: var(--ink); }
 .call-room-controls .hero-sub-btn { background: #FFFFFF; color: var(--ink); }
 
