@@ -20,7 +20,7 @@ function renderExpertiseCards() {
   if (!grid) return;
   grid.innerHTML = EXPERTISE_SERVICES.map(function(service){
     return '<button type="button" class="expertise-card" data-navigate="' + service.view + '">'
-      + '<span class="expertise-photo"><img src="/assets/' + service.image + '" alt="' + esc(service.alt) + '" loading="lazy" /></span>'
+      + '<span class="expertise-photo"><img class="' + (service.imageClass || '') + '" src="/assets/' + service.image + '" alt="' + esc(service.alt) + '" loading="lazy" /></span>'
       + '<span class="expertise-card-body"><span class="expertise-category">' + esc(service.category) + '</span>'
       + '<strong>' + esc(service.title) + '</strong><span class="expertise-description">' + esc(service.description) + '</span>'
       + '<span class="expertise-arrow" aria-hidden="true">→</span></span></button>';
@@ -171,7 +171,7 @@ var AGENTS = [
 ];
 
 var EXPERTISE_SERVICES = [
-  { category:'SUPPORT CLIENT & BPO', title:'Une équipe à votre écoute.', description:'Gestion d’appels entrants et sortants 24/7', image:'service-bpo.jpg', alt:'Agents de support client équipés de casques dans un bureau moderne', view:'language' },
+  { category:'SUPPORT CLIENT & BPO', title:'Une équipe à votre écoute.', description:'Gestion d’appels entrants et sortants 24/7', image:'agent-balart-hero.png', imageClass:'expertise-photo-agent', alt:'Agent de centre d’appels souriant, portant un casque avec micro dans un bureau', view:'language' },
   { category:'INTERPRÉTATION OPI / VRI', title:'La précision du dialogue.', description:'Interprétation médicale, juridique et commerciale FR/EN/HT', image:'service-interprete.jpg', alt:'Échange professionnel en visioconférence', view:'language' },
   { category:'TÉLÉCONSULTATION À LA MINUTE', title:'Un conseil, sans détour.', description:'Paiement instantané MonCash & NatCash sans engagement', image:'service-fintech.jpg', alt:'Client utilisant son téléphone et une carte pour un paiement mobile', view:'language' },
   { category:'ACADÉMIES & CERTIFICATIONS', title:'Les compétences de demain.', description:'Formations en direct aux métiers de la relation client', image:'academy-live.jpg', alt:'Formateur animant un cours devant un tableau', view:'education' }
