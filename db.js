@@ -9,7 +9,9 @@ const path = require('path');
 const sqlite3 = require('sqlite3').verbose();
 const bcrypt = require('bcryptjs');
 
-const DB_PATH = path.join(__dirname, 'balart.db');
+const DB_PATH = process.env.DB_PATH
+  ? path.resolve(process.env.DB_PATH)
+  : path.join(__dirname, 'balart.db');
 
 const db = new sqlite3.Database(DB_PATH, (err) => {
   if (err) {
