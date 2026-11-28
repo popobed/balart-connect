@@ -75,6 +75,22 @@
       <div class="payment-security-note">🛡️ Protection anti-coupure : les minutes non consommées sont sauvegardées automatiquement.</div>
     </div>
   </div>
+  <div id="sandboxPaymentModal" class="auth-modal" hidden>
+    <div id="sandboxPaymentBackdrop" class="auth-modal-backdrop"></div>
+    <div class="auth-modal-box sandbox-payment-box" role="dialog" aria-modal="true" aria-labelledby="sandboxPaymentTitle">
+      <button type="button" id="sandboxPaymentClose" class="auth-modal-close" aria-label="Fermer">✕</button>
+      <div id="sandboxProviderBadge" class="payment-modal-badge">🔒 Checkout Sandbox sécurisé</div>
+      <h2 id="sandboxPaymentTitle">Validation du paiement</h2>
+      <p class="payment-modal-subtitle">Environnement Sandbox — aucune transaction réelle</p>
+      <div class="sandbox-payment-details">
+        <div><span>Montant HTG</span><strong id="sandboxAmount">250 HTG</strong></div>
+        <div><span>Numéro +509</span><strong id="sandboxPhone">+509XXXXXXXX</strong></div>
+        <div><span>Code ticket</span><strong id="sandboxTicket">BA-SANDBOX</strong></div>
+      </div>
+      <button type="button" class="primary" id="sandboxValidateBtn" style="width:100%;margin-top:16px;">Valider le paiement</button>
+      <div id="sandboxPaymentError" class="auth-error" hidden></div>
+    </div>
+  </div>
 
   <header id="topBar" class="topbar">
     <div class="topbar-left">

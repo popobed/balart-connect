@@ -103,6 +103,7 @@ var localMediaStream = null;
 var peerConnection = null;
 var callRoomOpen = false;
 var audioOnlyMode = false;
+var sandboxPendingPayment = null;
 
 function saveSession(data) { try { localStorage.setItem(SESSION_KEY, JSON.stringify(data)); } catch (e) {} }
 function clearSession() { try { localStorage.removeItem(SESSION_KEY); } catch (e) {} }
@@ -172,6 +173,10 @@ function initTopBar() {
   qs('#payLaunchBtn').addEventListener('click', launchCall);
   qs('#paymentModalClose').addEventListener('click', closePaymentModal);
   qs('#paymentModalBackdrop').addEventListener('click', closePaymentModal);
+  qs('#sandboxPaymentClose').addEventListener('click', closeSandboxPaymentModal);
+  qs('#sandboxPaymentBackdrop').addEventListener('click', closeSandboxPaymentModal);
+  qs('#sandboxValidateBtn').addEventListener('click', validateSandboxPayment);
+  preventPaymentFormReload();
   var oldCallBtn = qs('#btnCallAdvisor');
   if (oldCallBtn) oldCallBtn.addEventListener('click', function(){ openPaymentModal('standard'); });
   var oldPlansBtn = qs('#btnViewPlans');
@@ -487,9 +492,13 @@ async function launchCall() {
   btn.textContent = 'Paiement ' + providerName + ' en cours…';
   try {
     var confirmation = await initAndConfirmSandboxPayment(normalizedPhone, selectedProvider, plan);
-    closePaymentModal();
-    openCallRoom(confirmation.ticket.ticket_code, confirmation.ticket.remaining_seconds, false);
-    toast(providerName + ' Sandbox confirmé — ticket ' + confirmation.ticket.ticket_code, 'success');
+    if (!confirmation.sandbox) throw new Error('Mode paiement inattendu');
+    qs('#paymentModal').hidden = true;
+    qs('#sandboxPaymentModal').hidden = false;
+    qs('#sandboxProviderBadge').textContent = selectedProvider === 'moncash' ? '🟣 MonCash · Checkout Sandbox' : '🔵 NatCash · Checkout Sandbox';
+    qs('#sandboxAmount').textContent = plan.price + ' HTG';
+    qs('#sandboxPhone').textContent = normalizedPhone;
+    qs('#sandboxTicket').textContent = confirmation.ticket.ticket_code;
   } catch (error) {
     errEl.className = 'auth-error';
     errEl.textContent = error.message || 'Paiement impossible.';
@@ -621,256 +630,76 @@ async function initAndConfirmSandboxPayment(phone, operator, plan) {
     return new Promise(function(){ });
   }
 
-  var paymentSignature = init.payment_signature;
-  qs('#payError').hidden = false;
-  qs('#payError').className = 'resume-balance-success';
-  qs('#payError').textContent = 'Confirmation Sandbox — ticket ' + init.ticket_code;
-  var confirm = await api('/api/payment/confirm', {
-    method:'POST', body:JSON.stringify({ticket_code:init.ticket_code, payment_signature:paymentSignature})
-  });
-  if (!confirm.confirmed) throw new Error('Confirmation de paiement échouée');
-  return confirm;
+  sandboxPendingPayment = { init:init, phone:phone, operator:operator, plan:plan, resolve:null, reject:null };
+  qs('#sandboxProviderBadge').textContent = operator === 'moncash' ? '🟣 MonCash · Checkout Sandbox' : '🔵 NatCash · Checkout Sandbox';
+  qs('#sandboxAmount').textContent = plan.price + ' HTG';
+  qs('#sandboxPhone').textContent = phone;
+  qs('#sandboxTicket').textContent = init.ticket_code;
+  qs('#sandboxPaymentError').hidden = true;
+  qs('#sandboxValidateBtn').disabled = false;
+  qs('#sandboxValidateBtn').textContent = 'Valider le paiement';
+  qs('#paymentModal').hidden = true;
+  qs('#sandboxPaymentModal').hidden = false;
+  return { sandbox:true, ticket:{ticket_code:init.ticket_code,remaining_seconds:activeCallSeconds} };
+}
+function closeSandboxPaymentModal() {
+  qs('#sandboxPaymentModal').hidden = true;
+  if (sandboxPendingPayment) {
+    sandboxPendingPayment.reject(new Error('Paiement Sandbox annulé'));
+    sandboxPendingPayment = null;
+  }
+}
+
+async function validateSandboxPayment() {
+  if (!sandboxPendingPayment) return;
+  var pending = sandboxPendingPayment;
+  var btn = qs('#sandboxValidateBtn');
+  var error = qs('#sandboxPaymentError');
+  btn.disabled = true;
+  btn.textContent = 'Validation en cours…';
+  error.hidden = true;
+  try {
+    var confirm = await api('/api/payment/confirm', {
+      method:'POST', body:JSON.stringify({ticket_code:pending.init.ticket_code, payment_signature:pending.init.payment_signature})
+    });
+    if (!confirm.confirmed) throw new Error('Confirmation de paiement échouée');
+    sandboxPendingPayment = null;
+    qs('#sandboxPaymentModal').hidden = true;
+    qs('#callRoom').hidden = false;
+    qs('#callRoomTimer').textContent = formatCallSeconds(confirm.ticket.remaining_seconds);
+    openCallRoom(confirm.ticket.ticket_code, confirm.ticket.remaining_seconds, false);
+    if (typeof pending.resolve === 'function') pending.resolve(confirm);
+  } catch (err) {
+    error.textContent = err.message || 'Paiement impossible';
+    error.hidden = false;
+    btn.disabled = false;
+    btn.textContent = 'Valider le paiement';
+  }
+}
+document.addEventListener('submit', function(event){
+  var form = event.target;
+  if (form && (form.id === 'authForm' || form.id === 'agentLoginForm' || form.id === 'callChatForm' || form.id === 'contactForm')) event.preventDefault();
+}, true);
+
+function formatCallSeconds(seconds) {
+  var value = Math.max(0, Math.floor(Number(seconds) || 0));
+  return String(Math.floor(value / 60)).padStart(2,'0') + ':' + String(value % 60).padStart(2,'0');
 }
 
 function openCallRoom(ticketCode, seconds, agentMode) {
   activeTicketCode = ticketCode;
   activeCallSeconds = Number(seconds) || 0;
   callRoomOpen = true;
-  var room = qs('#callRoom');
-  room.hidden = false;
-  room.classList.remove('audio-only');
-  audioOnlyMode = false;
+  qs('#callRoom').hidden = false;
   qs('#callRoomTicket').textContent = 'Ticket ' + ticketCode;
   qs('#callRoomStatus').textContent = agentMode ? 'Appel agent prêt' : 'Connexion à votre conseiller…';
   qs('#callRoomTimer').textContent = formatCallSeconds(activeCallSeconds);
-  closePaymentModal();
-  startCallMedia(agentMode);
-  startCallRoomTimer();
-  connectCallWebSocket();
-  wsCallSend({type:'call:accept', ticketCode:ticketCode, remainingSeconds:activeCallSeconds});
-}
-
-function formatCallSeconds(seconds) {
-  var value = Math.max(0, Math.floor(seconds));
-  var mm = String(Math.floor(value / 60)).padStart(2, '0');
-  var ss = String(value % 60).padStart(2, '0');
-  return mm + ':' + ss;
-}
-
-async function startCallMedia(agentMode) {
-  try {
-    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
-      var status = qs('#callRoomStatus');
-      if (status) status.textContent = 'WebRTC disponible uniquement via HTTPS ou localhost';
-      return;
-    }
-    localMediaStream = await navigator.mediaDevices.getUserMedia({ audio: true, video: !audioOnlyMode });
-    var localVideo = qs('#localVideo');
-    if (localVideo) localVideo.srcObject = localMediaStream;
-    var rtcConfig = await loadIceConfig();
-    peerConnection = new RTCPeerConnection(rtcConfig);
-    localMediaStream.getTracks().forEach(function(track){ peerConnection.addTrack(track, localMediaStream); });
-    peerConnection.onicecandidate = function(event){
-      if (event.candidate) wsCallSend({ type: 'webrtc:ice', ticketCode: activeTicketCode, candidate: event.candidate });
-    };
-    peerConnection.ontrack = function(event){
-      var remoteVideo = qs('#remoteVideo');
-      if (remoteVideo && event.streams[0]) remoteVideo.srcObject = event.streams[0];
-    };
-    if (!agentMode) {
-      var offer = await peerConnection.createOffer();
-      await peerConnection.setLocalDescription(offer);
-      wsCallSend({ type: 'webrtc:offer', ticketCode: activeTicketCode, offer: peerConnection.localDescription });
-    }
-  } catch (error) {
-    var roomStatus = qs('#callRoomStatus');
-    if (roomStatus) roomStatus.textContent = error.message || 'Impossible d’activer caméra/micro';
-  }
-}
-
-function loadIceConfig() {
-  return fetch('/api/webrtc/ice-config', { credentials: 'same-origin' })
-    .then(function(res){ if (!res.ok) throw new Error('Configuration ICE indisponible'); return res.json(); })
-    .catch(function(){ return { iceServers: [{ urls: 'stun:stun.l.google.com:19302' }] }; });
-}
-
-function initGlobalClickDelegation() {
-  if (document.body.dataset.balartDelegation === '1') return;
-  document.body.dataset.balartDelegation = '1';
-  document.addEventListener('click', function(event){
-    var target = event.target.closest ? event.target.closest('[data-scroll-to],[data-navigate],[data-action],[data-agent-index],#btnCallNow,#quickPathSelect,#loginBtn,#logoutBtn') : null;
-    if (!target) return;
-
-    if (target.dataset.scrollTo) {
-      var scrollTarget = qs(target.dataset.scrollTo);
-      if (scrollTarget) scrollTarget.scrollIntoView({ behavior: 'smooth', block: 'start' });
-      return;
-    }
-
-    var destination = target.dataset.navigate;
-    if (destination) {
-      if (typeof switchView === 'function') switchView(destination);
-      window.scrollTo({ top: 0, behavior: 'smooth' });
-      return;
-    }
-
-    var action = target.dataset.action;
-    if (action === 'call-agent') {
-      var agentIndex = Number(target.dataset.agentIndex);
-      selectedPlanId = 'standard';
-      openPaymentModal(selectedPlanId);
-      var modal = qs('#paymentModalSubtitle');
-      if (modal && AGENTS[agentIndex]) modal.textContent = 'Consultation avec ' + AGENTS[agentIndex].name + ' — 25 HTG par minute.';
-      return;
-    }
-    if (action === 'open-payment' || action === 'choose-plan') {
-      openPaymentModal(target.dataset.plan || 'standard');
-      return;
-    }
-  });
-
-  var quickPath = qs('#quickPathSelect');
-  if (quickPath) {
-    quickPath.addEventListener('change', function(event){
-      var value = event.target.value;
-      if (!value) return;
-      if (value === 'language') openPaymentModal('standard');
-      else if (typeof switchView === 'function') switchView(value);
-      event.target.value = '';
-    });
-  }
-}
-
-function initButtonCompatibility() {
-  var callNow = qs('#btnCallNow');
-  if (callNow) callNow.addEventListener('click', function(){ openPaymentModal('standard'); });
-  var solutions = qs('[data-scroll-to="#solutions"]');
-  if (solutions) solutions.addEventListener('click', function(){
-    var target = qs('.expertise-section') || qs('#agents');
-    if (target) target.scrollIntoView({ behavior: 'smooth', block: 'start' });
-  });
-}
-
-function applyLanguage(lang) {
-  var htmlLang = lang === 'ht' ? 'ht' : lang === 'en' ? 'en' : 'fr';
-  document.documentElement.lang = htmlLang;
-  var dictionaries = {
-    ht: {
-      'La voix de votre entreprise,': 'Vwa konpayi ou,', 'disponible à la seconde.': 'disponib nan yon segond.',
-      'Agents disponibles': 'Ajan ki disponib', 'Découvrir nos solutions': 'Dekouvri solisyon nou yo',
-      'Parler à un agent libre': 'Pale ak yon ajan lib', 'Forfaits d\'appel prépayés': 'Pakè apèl prepeye',
-      'Garanties Fintech': 'Garanti Fintech', 'Découvrir les formations': 'Dekouvri fòmasyon yo',
-      'Démarrer votre consultation': 'Kòmanse konsiltasyon ou', 'Lancer l\'appel': 'Kòmanse apèl la'
-    },
-    en: {
-      'La voix de votre entreprise,': 'The voice of your company,', 'disponible à la seconde.': 'available in seconds.',
-      'Agents disponibles': 'Available agents', 'Découvrir nos solutions': 'Discover our solutions',
-      'Parler à un agent libre': 'Talk to an available agent', 'Forfaits d\'appel prépayés': 'Prepaid call plans',
-      'Garanties Fintech': 'Fintech guarantees', 'Découvrir les formations': 'Discover training',
-      'Démarrer votre consultation': 'Start your consultation', 'Lancer l\'appel': 'Start call'
-    }
-  };
-  var dictionary = dictionaries[htmlLang] || null;
-  qsa('[data-i18n-original]').forEach(function(el){ el.textContent = el.dataset.i18nOriginal; });
-  qsa('h1,h2,h3,.hero-lead,.hero-eyebrow,#btnCallNow,.hero-sub-btn,#paymentModalTitle,#payLaunchBtn').forEach(function(el){
-    var text = el.textContent.trim();
-    if (!el.dataset.i18nOriginal) el.dataset.i18nOriginal = text;
-    var source = el.dataset.i18nOriginal;
-    if (!dictionary) { el.textContent = source; return; }
-    var translated = source;
-    Object.keys(dictionary).forEach(function(key){ translated = translated.split(key).join(dictionary[key]); });
-    el.textContent = translated;
-  });
-  try { localStorage.setItem('balart_language', htmlLang); } catch (e) {}
-}
-
-function refreshTopBar() {
-  var userPill = qs('#userPill');
-  var moncashPill = qs('#moncashPill');
-  var loginBtn = qs('#loginBtn');
-  if (currentUser) {
-    if (qs('#moncashBalance')) qs('#moncashBalance').textContent = Number(currentUser.moncash_balance || 0).toFixed(2);
-    if (qs('#userHandle')) qs('#userHandle').textContent = currentUser.handle;
-    if (qs('#userRoleBadge')) qs('#userRoleBadge').textContent = currentUser.role;
-    if (userPill) userPill.hidden = false;
-    if (moncashPill) moncashPill.hidden = false;
-    if (loginBtn) loginBtn.textContent = 'Espace Agent';
-  } else {
-    if (userPill) userPill.hidden = true;
-    if (moncashPill) moncashPill.hidden = true;
-    if (loginBtn) loginBtn.textContent = 'Espace Agent / Connexion';
-  }
-}
-
-function bootstrapFinal() {
-  initTopBar();
-  initAgentLoginForm();
-  initGlobalClickDelegation();
-  renderHomeAgentsAndSolutions();
-  renderHome();
-  refreshTopBar();
-  if (typeof restoreSession === 'function') restoreSession();
-  refreshTopBar();
-  var langSelect = qs('#langSelect');
-  var savedLang = null;
-  try { savedLang = localStorage.getItem('balart_language'); } catch (e) {}
-  if (langSelect) {
-    langSelect.value = savedLang || 'fr';
-    langSelect.onchange = function(event){ applyLanguage(event.target.value); };
-  }
-  applyLanguage(savedLang || 'fr');
+  if (callInterval) clearInterval(callInterval);
+  callInterval = setInterval(function(){
+    activeCallSeconds = Math.max(0, activeCallSeconds - 1);
+    qs('#callRoomTimer').textContent = formatCallSeconds(activeCallSeconds);
+    if (typeof wsCallSend === 'function') wsCallSend({type:'call:seconds',ticketCode:ticketCode,remainingSeconds:activeCallSeconds});
+  }, 1000);
   if (typeof connectCallWebSocket === 'function') connectCallWebSocket();
-}
-
-if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', bootstrapFinal);
-else bootstrapFinal();
-
-function initAgentLoginForm() {
-  var form = qs('#agentLoginForm');
-  if (!form || form.dataset.balartBound === '1') return;
-  form.dataset.balartBound = '1';
-  form.addEventListener('submit', function(event) {
-    event.preventDefault();
-    var handle = qs('#agentLoginId').value.trim();
-    var password = qs('#agentLoginPassword').value;
-    var error = qs('#agentLoginError');
-    api('/api/auth/login', {method:'POST', body:JSON.stringify({handle:handle, password:password})}).then(function(data) {
-      currentUser = data;
-      if (data.token) saveSession(data);
-      refreshTopBar();
-      var prompt = qs('#agentLoginPrompt');
-      var consoleInner = qs('#agentConsole');
-      var welcome = qs('#agentWelcomeMsg');
-      if (prompt) prompt.hidden = true;
-      if (consoleInner) consoleInner.hidden = false;
-      if (welcome) { welcome.hidden = false; var name = qs('#agentNameDisplay'); if (name) name.textContent = data.handle; }
-      if (error) error.hidden = true;
-      renderAgentView();
-      toast('Connexion effectuée.', 'success');
-    }).catch(function(err) { if (error) { error.textContent = err.message; error.hidden = false; } });
-  });
-}
-
-function loadFinanceStats() {
-  var dashboard = qs('#financeDashboard');
-  if (!dashboard) return;
-  if (!currentUser || currentUser.role !== 'superadmin') { dashboard.hidden = true; return; }
-  dashboard.hidden = false;
-  api('/api/admin/finance-stats').then(function(stats) {
-    var revenue = stats && stats.revenue ? stats.revenue : {};
-    if (qs('#kpiMonCash')) qs('#kpiMonCash').textContent = Number(revenue.moncash_htg || 0).toFixed(2) + ' HTG';
-    if (qs('#kpiNatCash')) qs('#kpiNatCash').textContent = Number(revenue.natcash_htg || 0).toFixed(2) + ' HTG';
-    if (qs('#kpiActiveMinutes')) qs('#kpiActiveMinutes').textContent = Number(stats.minutes && stats.minutes.reserve || 0) + ' min';
-    if (qs('#kpiReplayRate')) qs('#kpiReplayRate').textContent = Number(stats.replay_rate || 0);
-    var recent = qs('#financeRecentTickets');
-    if (recent) {
-      var tickets = stats && Array.isArray(stats.recent_tickets) ? stats.recent_tickets : [];
-      recent.innerHTML = tickets.length ? tickets.map(function(t) {
-        return '<div class="finance-ticket-row"><strong>' + esc(t.ticket_code || '') + '</strong><span>' + esc(t.operator || '') + '</span><b>' + Number(t.amount_htg || 0).toFixed(2) + ' HTG</b><small>' + esc(t.status || '') + '</small></div>';
-      }).join('') : '<div class="empty-state">Aucun ticket récent.</div>';
-    }
-  }).catch(function() {
-    var recent = qs('#financeRecentTickets');
-    if (recent) recent.innerHTML = '<div class="empty-state">Métriques financières indisponibles.</div>';
-  });
+  if (typeof wsCallSend === 'function') wsCallSend({type:'call:accept',ticketCode:ticketCode,remainingSeconds:activeCallSeconds});
 }

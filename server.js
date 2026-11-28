@@ -25,6 +25,7 @@ const callTickets = require('./db');
 const PORT = process.env.PORT ? Number(process.env.PORT) : 5000;
 const JWT_SECRET = process.env.JWT_SECRET || 'balart-production-v2-dev-secret';
 const COMMISSION_RATE = 0.20;
+const PAYMENT_MODE = String(process.env.PAYMENT_MODE || '').trim().toLowerCase() === 'tranzak_live' ? 'tranzak_live' : 'sandbox';
 
 const app = express();
 app.set('trust proxy', 1);
@@ -632,7 +633,7 @@ app.post('/api/payment/init', async (req, res) => {
       totalSeconds: paidMinutes * 60,
     });
 
-    const tranzakKey = process.env.TEST_PAYMENTS === 'sandbox' ? '' : process.env.TRANZAK_API_KEY;
+    const tranzakKey = PAYMENT_MODE === 'tranzak_live' ? process.env.TRANZAK_API_KEY : '';
     const publicUrl = publicBaseUrl(req);
     const returnUrl = publicUrl + '/api/payment/return';
     if (tranzakKey) {
