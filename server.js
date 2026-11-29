@@ -988,7 +988,7 @@ async function start() {
   });
   await slaMonitor.start({ enabled: process.env.NODE_ENV !== 'test' });
   await seedDefaultAccounts();
-  await new Promise((resolve) => server.listen(PORT, resolve));
+  await new Promise((resolve) => server.listen(PORT, '0.0.0.0', resolve));
   if (process.env.NODE_ENV !== 'test') {
     gatewayRetryTimer = setInterval(() => {
       reconcileGatewayQueue().catch(error => console.error('[GATEWAY] File de réconciliation indisponible:', error.message));

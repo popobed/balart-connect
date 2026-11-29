@@ -14,6 +14,10 @@ services:
         value: 5000
       - key: PAYMENT_MODE
         value: sandbox
+      - key: MONCASH_MODE
+        value: sandbox
+      - key: NATCASH_MODE
+        value: sandbox
       - key: PUBLIC_BASE_URL
         sync: false
       - key: JWT_SECRET
