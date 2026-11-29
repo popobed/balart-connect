@@ -165,6 +165,10 @@
   <main id="app" class="app-shell">
     <section id="view-home" class="view active home-landing">
       <div class="hero-grid">
+        <video id="heroBackgroundVideo" class="hero-video-background" muted loop playsinline preload="none" poster="/assets/hero-poster.jpg" aria-hidden="true" tabindex="-1">
+          <source data-src="/assets/hero-callcenter.mp4" type="video/mp4" />
+        </video>
+        <div class="hero-video-overlay" aria-hidden="true"></div>
         <div class="hero-copy">
           <div class="hero-eyebrow">INFRASTRUCTURE BPO, TÉLÉCONSULTATION &amp; RÈGLEMENT DÉTERMINISTE</div>
           <h1>L'interprétation critique et le pont financier Haïti — US exécutés en temps réel.</h1>
@@ -177,7 +181,7 @@
 
         <figure class="hero-agent-frame">
           <div class="hero-agent-photo">
-            <img src="/assets/agent-balart-hero.png" alt="Agent de centre d’appels souriant, portant un casque avec micro dans un bureau" fetchpriority="high" />
+            <img src="/assets/agent-balart-hero.png" alt="Agent de centre d’appels souriant, portant un casque avec micro dans un bureau" width="1672" height="941" decoding="async" fetchpriority="high" />
             <span class="hero-agent-verified"><i aria-hidden="true">✓</i> Réseau vérifié · FR / EN / HT / ES</span>
           </div>
           <figcaption class="hero-agent-details">
@@ -190,6 +194,28 @@
         <div><strong>&lt; 10 s</strong><span>Connexion OPI/VRI</span></div>
         <div><strong id="heroSlaMetric">—</strong><span>Disponibilité mesurée</span></div>
         <div><strong>SHA-256</strong><span>Grand livre déterministe</span></div>
+      </section>
+
+      <section class="story-visuals" aria-labelledby="storyVisualsTitle">
+        <div class="story-visuals-heading">
+          <span class="section-kicker">UNE PRÉSENCE LOCALE · DES OUTILS CONNECTÉS</span>
+          <h2 id="storyVisualsTitle">Le lien humain, soutenu par la technologie.</h2>
+          <p>Quelques illustrations des contextes où une communication claire fait la différence.</p>
+        </div>
+        <div class="story-visual-grid">
+          <article class="story-visual-card">
+            <div class="story-visual-image"><img src="/assets/service-interprete.jpg" alt="Professionnelle de santé en téléconsultation vidéo, illustration d’un échange médical" width="1600" height="1067" loading="lazy" decoding="async" /><span>ILLUSTRATION</span></div>
+            <div class="story-visual-copy"><span>INTERPRÉTATION · TÉLÉCONSULTATION</span><h3>Se comprendre quand chaque mot compte.</h3></div>
+          </article>
+          <article class="story-visual-card">
+            <div class="story-visual-image"><img src="/assets/service-bpo.jpg" alt="Agents portant un casque et répondant aux appels, illustration du service client" width="1600" height="1067" loading="lazy" decoding="async" /><span>ILLUSTRATION</span></div>
+            <div class="story-visual-copy"><span>RELATION CLIENT</span><h3>Une écoute attentive, à chaque échange.</h3></div>
+          </article>
+          <article class="story-visual-card">
+            <div class="story-visual-image"><img src="/assets/academy-live.jpg" alt="Formatrice devant un tableau pendant une leçon, illustration de l’Académie" width="1600" height="2400" loading="lazy" decoding="async" /><span>ILLUSTRATION</span></div>
+            <div class="story-visual-copy"><span>FORMATION · ACADÉMIE</span><h3>Développer les compétences, étape par étape.</h3></div>
+          </article>
+        </div>
       </section>
 
       <section class="architecture-section" aria-labelledby="architectureTitle">
@@ -293,7 +319,7 @@
       <section class="home-academy-section">
         <div class="academy-feature-copy"><span class="section-kicker">BAL'ART ACADEMY / FORMATION CONTINUE</span><h2>Le talent local,<br />prêt pour le monde.</h2><p>Des formations en direct aux métiers de la relation client, de l'interprétation et des opérations BPO.</p><button class="btn-call-primary" type="button" data-navigate="academy">Découvrir les formations <span aria-hidden="true">→</span></button></div>
         <div class="academy-media">
-          <div class="academy-photo-frame"><img src="/assets/academy-live.jpg" alt="Formateur animant une session en direct devant un tableau" loading="lazy" /></div>
+          <div class="academy-photo-frame"><img src="/assets/academy-live.jpg" alt="Formatrice devant un tableau pendant une leçon, illustration de l’Académie" width="1600" height="2400" loading="lazy" decoding="async" /></div>
           <div class="academy-sessions"><span class="academy-sessions-heading">PROCHAINES SESSIONS</span><div id="academySessionsPreview"><p class="academy-session-empty">Chargement du calendrier…</p></div><button type="button" class="academy-calendar-link" data-navigate="academy">Voir les formations <span aria-hidden="true">→</span></button></div>
         </div>
       </section>

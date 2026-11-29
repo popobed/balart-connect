@@ -1261,6 +1261,7 @@ function loadSiteConfig() {
 function bootstrap() {
   loadSiteConfig();
   initTopBar();
+  initHeroBackgroundVideo();
   initAgentLoginForm();
   initGlobalClickDelegation();
   connectCallWebSocket();
@@ -1277,6 +1278,39 @@ function bootstrap() {
   var savedLang = null;
   try { savedLang = localStorage.getItem('balart_language'); } catch (e) {}
   if (savedLang) { var langSelect=qs('#langSelect'); if(langSelect) langSelect.value=savedLang; applyLanguage(savedLang); }
+}
+
+function initHeroBackgroundVideo() {
+  var video = qs('#heroBackgroundVideo');
+  if (!video) return;
+  var source = qs('source[data-src]', video);
+  if (!source) return;
+
+  var desktopMotionAllowed = window.matchMedia('(min-width: 769px) and (prefers-reduced-motion: no-preference)');
+  var connection = navigator.connection || navigator.mozConnection || navigator.webkitConnection;
+  if (!desktopMotionAllowed.matches || (connection && connection.saveData)) return;
+
+  var startVideo = function() {
+    if (!source.src) {
+      source.src = source.dataset.src;
+      video.load();
+    }
+    if (video.paused) {
+      video.play().catch(function(error) {
+        console.warn('[MEDIA] Lecture de la vidéo de fond indisponible; le poster reste affiché:', error.message);
+      });
+    }
+  };
+  var observer = typeof IntersectionObserver === 'function'
+    ? new IntersectionObserver(function(entries) {
+        entries.forEach(function(entry) {
+          if (entry.isIntersecting) startVideo();
+          else video.pause();
+        });
+      }, { threshold:0.1 })
+    : null;
+  if (observer) observer.observe(video);
+  else startVideo();
 }
 
 /* ---------- Resume Balance ---------- */
