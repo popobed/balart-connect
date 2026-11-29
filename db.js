@@ -147,6 +147,11 @@ CREATE TABLE IF NOT EXISTS processed_payment_events (
   processed_at TEXT NOT NULL DEFAULT (datetime('now')),
   UNIQUE(transaction_id, event)
 );
+CREATE TABLE IF NOT EXISTS audit_events (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  event_json TEXT NOT NULL,
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
 `;
 
 async function initSchema() {

@@ -21,6 +21,7 @@ const crypto = require('crypto');
 
 const { initSchema, seedDefaultAccounts, run, get, all } = require('./db');
 const callTickets = require('./db');
+const nativeBridge = require('./bridge/node_bridge');
 
 const PORT = process.env.PORT ? Number(process.env.PORT) : 5000;
 const JWT_SECRET = process.env.JWT_SECRET || 'balart-production-v2-dev-secret';
@@ -203,9 +204,23 @@ function handleWsMessage(ws, data) {
       if (data.ticketCode) {
         ws.activeTicketCode = String(data.ticketCode);
         ws.remainingSeconds = Math.max(0, Math.floor(Number(data.remainingSeconds) || 0));
-        callTickets.saveRemainingSeconds(ws.activeTicketCode, ws.remainingSeconds).catch(() => {});
+        const ticketCode = ws.activeTicketCode;
+        const remainingSeconds = ws.remainingSeconds;
+        const tick = (ws.callTickQueue || Promise.resolve())
+          .then(() => callTickets.saveRemainingSeconds(ticketCode, remainingSeconds))
+          .then(() => nativeBridge.append({
+            type: 'call.tick',
+            ticket_code: ticketCode,
+            remaining_seconds: remainingSeconds,
+            timestamp: new Date().toISOString(),
+          }))
+          .then(() => broadcast({ type: 'call:seconds', ticketCode, remainingSeconds, ts: Date.now() }, (peer) => peer !== ws))
+          .catch((error) => {
+            console.error('[AUDIT] Échec de journalisation du tick d’appel:', error);
+            if (ws.readyState === ws.OPEN) ws.send(JSON.stringify({ type: 'error', message: 'Échec de sauvegarde du tick d’appel' }));
+          });
+        ws.callTickQueue = tick;
       }
-      broadcast({ type: 'call:seconds', ticketCode: data.ticketCode, remainingSeconds: ws.remainingSeconds, ts: Date.now() }, (peer) => peer !== ws);
       break;
     }
     case 'call:resync': {
@@ -343,6 +358,16 @@ app.delete('/api/users/:handle', requireRole('superadmin'), async (req, res) => 
 // ===========================================================================
 app.get('/api/health', (req, res) => {
   res.json({ status: 'ok', service: 'balart-production-v2', port: PORT, ts: Date.now() });
+});
+
+app.get('/api/audit/merkle-root', async (req, res) => {
+  try {
+    const result = await nativeBridge.getRoot();
+    res.json({ count: result.count, root: result.root });
+  } catch (error) {
+    console.error('[AUDIT] Racine Merkle indisponible:', error);
+    res.status(503).json({ error: 'Racine Merkle indisponible' });
+  }
 });
 
 // ===========================================================================
@@ -567,6 +592,7 @@ app.get(/^(?!\/api|\/ws).*/, (req, res) => {
 // ===========================================================================
 async function start() {
   await initSchema();
+  await nativeBridge.initialize({ all, run });
   await seedDefaultAccounts();
   await new Promise((resolve) => server.listen(PORT, resolve));
   console.log(`[BAL'ART Production V2] Serveur actif sur http://localhost:${PORT} (WS: ws://localhost:${PORT}/ws)`);
@@ -579,6 +605,9 @@ async function start() {
  * server.close() résolve sans rester bloqué en attente de connexions ouvertes.
  */
 function stop() {
+  const pendingTicks = Array.from(clients)
+    .map((ws) => ws.callTickQueue)
+    .filter(Boolean);
   return new Promise((resolve) => {
     for (const ws of clients) {
       try { ws.terminate(); } catch (e) { /* déjà fermé */ }
@@ -588,7 +617,7 @@ function stop() {
       if (typeof server.closeAllConnections === 'function') server.closeAllConnections();
       server.close(() => resolve());
     });
-  });
+  }).then(() => Promise.all(pendingTicks)).then(() => nativeBridge.stop());
 }
 
 if (require.main === module) {
@@ -623,6 +652,11 @@ app.post('/api/payment/init', async (req, res) => {
       return res.status(400).json({ error: 'Montant invalide pour le forfait sélectionné' });
     }
 
+    const fixedPlan = await nativeBridge.validatePlan(requestedMinutes, requestedAmount);
+    if (fixedPlan.amount_minor !== requestedAmount * 100 || fixedPlan.seconds !== requestedMinutes * 60) {
+      return res.status(503).json({ error: 'Validation du forfait indisponible' });
+    }
+
     const paidMinutes = requestedMinutes;
     const ticketCode = 'BA-' + crypto.randomBytes(12).toString('hex').toUpperCase();
     const ticket = await callTickets.createCallTicket({
@@ -630,7 +664,15 @@ app.post('/api/payment/init', async (req, res) => {
       clientPhone: normalizedPhone,
       operator: paymentOperator,
       amountHtg: amount,
-      totalSeconds: paidMinutes * 60,
+      totalSeconds: fixedPlan.seconds,
+    });
+    await nativeBridge.append({
+      type: 'payment.initiated',
+      ticket_code: ticketCode,
+      operator: paymentOperator,
+      amount_htg: amount,
+      minutes: paidMinutes,
+      timestamp: new Date().toISOString(),
     });
 
     const tranzakKey = PAYMENT_MODE === 'tranzak_live' ? process.env.TRANZAK_API_KEY : '';
@@ -743,6 +785,13 @@ app.post('/api/payment/confirm', async (req, res) => {
 
     let callId = null;
     if (ticket.status !== 'paid' && ticket.status !== 'active' && ticket.status !== 'completed') {
+      await nativeBridge.append({
+        type: 'payment.confirmed',
+        ticket_code: ticketCode,
+        operator: ticket.operator,
+        amount_htg: Number(ticket.amount_htg),
+        timestamp: new Date().toISOString(),
+      });
       await callTickets.run(
         `UPDATE call_tickets SET status='paid', remaining_seconds=total_seconds, payment_status='completed', paid_at=datetime('now'), updated_at=datetime('now') WHERE ticket_code=?`,
         [ticketCode]
@@ -808,6 +857,14 @@ app.post('/api/payment/webhook', async (req, res) => {
     }
 
     if (ticket.status !== 'paid' && ticket.status !== 'active' && ticket.status !== 'completed') {
+      await nativeBridge.append({
+        type: 'payment.webhook.confirmed',
+        ticket_code: ticketCode,
+        transaction_id: transactionId,
+        operator: ticket.operator,
+        amount_htg: Number(ticket.amount_htg),
+        timestamp: new Date().toISOString(),
+      });
       await run(
         `UPDATE call_tickets SET status='paid', remaining_seconds=total_seconds, tranzak_transaction_id=?, payment_status='completed', paid_at=datetime('now'), updated_at=datetime('now') WHERE ticket_code=?`,
         [transactionId, ticketCode]
@@ -844,6 +901,13 @@ app.post('/api/payment/init-return', async (req, res) => {
       return res.status(202).json({ confirmed: false, ticket });
     }
     if (ticket.status !== 'paid' && ticket.status !== 'active' && ticket.status !== 'completed') {
+      await nativeBridge.append({
+        type: 'payment.return.confirmed',
+        ticket_code: ticketCode,
+        operator: ticket.operator,
+        amount_htg: Number(ticket.amount_htg),
+        timestamp: new Date().toISOString(),
+      });
       await run("UPDATE call_tickets SET status='paid', remaining_seconds=total_seconds, payment_status='completed', paid_at=datetime('now'), updated_at=datetime('now') WHERE ticket_code=?", [ticketCode]);
       await run("INSERT INTO language_calls (user_handle, target_language, level, status) VALUES (?, 'fr', ?, 'pending')", ['guest_' + String(ticket.client_phone).slice(-8), `${ticket.operator} · ${Math.floor(ticket.total_seconds / 60)} min`]);
     }

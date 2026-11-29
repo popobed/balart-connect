@@ -228,6 +228,33 @@ function testEngine3DIntegration() {
 }
 
 /* -----------------------------------------------------------------------
+   TEST 6 — Noyau natif C11 et route d’audit Merkle
+   ----------------------------------------------------------------------- */
+function testNativeEngine() {
+  return new Promise((resolve) => {
+    const binary = path.join(__dirname, '..', 'engine', process.platform === 'win32' ? 'balart_core.exe' : 'balart_core');
+    execFile(binary, ['--self-test'], { timeout: 8000 }, (err, stdout, stderr) => {
+      const pass = !err && stdout.trim() === 'BALART_CORE_SELF_TEST_PASS';
+      record('Auto-test du moteur C11 SHA-256/Merkle', pass, pass ? stdout.trim() : (stderr || (err && err.message)));
+      resolve();
+    });
+  });
+}
+
+async function testMerkleAuditRoute() {
+  try {
+    const response = await httpGet('/api/audit/merkle-root');
+    const body = JSON.parse(response.body);
+    const pass = response.status === 200
+      && Number.isInteger(body.count)
+      && /^[a-f0-9]{64}$/.test(body.root);
+    record('Route d’audit Merkle expose count et racine SHA-256', pass, JSON.stringify(body));
+  } catch (error) {
+    record('Route d’audit Merkle expose count et racine SHA-256', false, error.message);
+  }
+}
+
+/* -----------------------------------------------------------------------
    ORCHESTRATION
    ----------------------------------------------------------------------- */
 async function main() {
@@ -242,6 +269,8 @@ async function main() {
   await testWebSocketBroadcast();
   await testFrontendSyntax();
   await testEngine3DIntegration();
+  await testNativeEngine();
+  await testMerkleAuditRoute();
 
   await stopServerIfOwned();
 

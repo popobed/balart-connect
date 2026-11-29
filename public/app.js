@@ -7,10 +7,39 @@ function renderHome() {
 }
 function renderLiveAgents() {
   var count = qs('#agentsOnlineCount');
-  if (count) count.textContent = AGENTS.length + ' en ligne';
+  if (count) count.textContent = 'Accès console';
 }
 function renderPlans() {
   if (!qs('#plansGrid')) return;
+}
+function loadCourses() {
+  return api('/api/courses').then(function(courses) {
+    state.courses = Array.isArray(courses) ? courses : [];
+    var catalog = qs('#courseCatalog');
+    if (catalog) {
+      catalog.innerHTML = state.courses.length
+        ? state.courses.map(function(course) {
+            return '<article class="course-card"><span class="section-kicker">' + (course.stream_live ? 'EN DIRECT' : 'FORMATION') + '</span><h2>' + esc(course.title) + '</h2><p>' + esc(course.description || 'Détails de la session à venir.') + '</p><small>' + esc(course.instructor_handle || 'Équipe Bal’Art Academy') + '</small></article>';
+          }).join('')
+        : '<div class="empty-state">Aucune session n’est publiée pour le moment.</div>';
+    }
+    var preview = qs('#academySessionsPreview');
+    if (preview) {
+      preview.innerHTML = state.courses.length
+        ? state.courses.slice(0, 3).map(function(course) {
+            return '<article class="academy-session-item"><strong>' + esc(course.title) + '</strong><small>' + (course.stream_live ? 'En direct' : 'Session publiée') + '</small></article>';
+          }).join('')
+        : '<p class="academy-session-empty">Aucune session annoncée pour le moment.</p>';
+    }
+    return state.courses;
+  }).catch(function(error) {
+    var catalog = qs('#courseCatalog');
+    var preview = qs('#academySessionsPreview');
+    if (catalog) catalog.innerHTML = '<div class="empty-state">Impossible de charger les formations. Réessayez plus tard.</div>';
+    if (preview) preview.innerHTML = '<p class="academy-session-empty">Calendrier indisponible.</p>';
+    console.error('[ACADEMY] Échec du chargement des sessions:', error);
+    throw error;
+  });
 }
 function checkSavedMinutes() {
   try {
@@ -26,9 +55,7 @@ function checkSavedMinutes() {
 function renderHomeAgentsAndSolutions() {
   var agentsList = qs('#homeAgentsList');
   if (agentsList) {
-    agentsList.innerHTML = AGENTS.map(function(agent, index){
-      return '<article class="agent-card" data-agent-index="' + index + '"><div class="agent-card-top"><div class="agent-avatar">' + esc(agent.name.charAt(0)) + '</div><div class="agent-card-identity"><strong>' + esc(agent.name) + '</strong><small>' + esc(agent.role) + '</small></div><span class="agent-state"><i></i>À confirmer</span></div><p class="agent-card-description">Conseil humain vérifié · français, créole et anglais.</p><div class="agent-card-meta"><span class="agent-languages">FR · HT · EN</span><strong class="agent-price">' + agent.price + ' HTG/min</strong></div><button type="button" class="btn-call-primary" data-agent-index="' + index + '" data-action="call-agent">Appeler</button></article>';
-    }).join('');
+    agentsList.innerHTML = '<article class="agent-card"><div class="agent-card-top"><div class="agent-avatar">BA</div><div class="agent-card-identity"><strong>Console des agents</strong><small>Accès réservé à l’équipe authentifiée</small></div></div><p class="agent-card-description">Connectez-vous pour consulter les appels disponibles et rejoindre une session.</p><button type="button" class="btn-call-primary" data-navigate="workspace">Ouvrir l’espace agent</button></article>';
   }
   var expertise = qs('#expertiseGrid');
   if (expertise) {
@@ -47,28 +74,45 @@ var SESSION_KEY = 'balart_session_v2';
 var state = {
   courses: [], foodProducts: [], deliveryRequests: [],
   languageCalls: [], sections: [],
-  activeView: 'home', activeEduTab: 'catalog',
+  activeView: 'home', activeRoute: '/balart-one', activeEduTab: 'catalog',
   activeChatCourseId: null, ws: null
 };
 
 var NAV_ITEMS = [
-  { id: 'agents', label: 'Agents en direct', view: 'home', scroll: '#agents' },
-  { id: 'forfaits', label: 'Forfaits HTG', view: 'home', scroll: '#forfaits' },
-  { id: 'solutions', label: 'Solutions BPO', view: 'home', scroll: '#solutions' },
-  { id: 'academy', label: 'Academy', view: 'education', scroll: null },
-  { id: 'contact', label: 'Contact', view: 'contact', scroll: null }
+  { route: 'balart-one', label: "Bal'Art One" },
+  { route: 'billing', label: 'Facturation' },
+  { route: 'analytics', label: 'Analytique' },
+  { route: 'workspace', label: 'Espace agent' },
+  { route: 'academy', label: 'Academy' },
+  { route: 'leadership', label: 'Direction' },
+  { route: 'contact', label: 'Contact' },
+  { route: 'legal', label: 'Mentions légales' }
 ];
+
+var ROUTES = [
+  { name: 'balart-one', path: '/balart-one', view: 'home' },
+  { name: 'billing', path: '/billing', view: 'billing' },
+  { name: 'analytics', path: '/analytics', view: 'analytics' },
+  { name: 'workspace', path: '/workspace', view: 'agent' },
+  { name: 'academy', path: '/academy', view: 'education' },
+  { name: 'leadership', path: '/leadership', view: 'team' },
+  { name: 'contact', path: '/contact', view: 'contact' },
+  { name: 'legal', path: '/legal', view: 'legal' },
+  { name: 'agents', path: '/agents', view: 'language' }
+];
+
+var ROUTE_ALIASES = {
+  home: 'balart-one',
+  agent: 'workspace',
+  education: 'academy',
+  team: 'leadership',
+  language: 'agents'
+};
 
 var PLANS = [
   { id: 'decouverte', name: 'Découverte', minutes: 10, price: 250, desc: 'Pour une question rapide, un conseil express.', popular: false },
   { id: 'standard', name: 'Standard', minutes: 20, price: 450, desc: 'Le bon équilibre pour un échange approfondi.', popular: true },
   { id: 'pro', name: 'Pro', minutes: 30, price: 650, desc: 'Session longue pour les dossiers complexes.', popular: false }
-];
-
-var AGENTS = [
-  { name: 'Alicia M.', role: 'Support & Conseil', price: 25 },
-  { name: 'Jean-David', role: 'Assistance Technique', price: 25 },
-  { name: 'Clara B.', role: 'Service Client', price: 25 }
 ];
 
 var currentUser = null;
@@ -155,12 +199,7 @@ function initTopBar() {
       var btn = document.createElement('button');
       btn.type = 'button';
       btn.textContent = item.label;
-      btn.dataset.view = item.view;
-      if (item.scroll) btn.dataset.scroll = item.scroll;
-      btn.addEventListener('click', function(){
-        switchView(item.view);
-        if (item.scroll) setTimeout(function(){ var el=qs(item.scroll); if(el) el.scrollIntoView({behavior:'smooth',block:'start'}); },30);
-      });
+      btn.dataset.navigate = item.route;
       nav.appendChild(btn);
     });
   }
@@ -172,6 +211,9 @@ function initTopBar() {
     openAuthModal('login');
   });
   qs('#logoutBtn').addEventListener('click', doLogout);
+  qs('#agentLogoutBtn').addEventListener('click', doLogout);
+  qs('#analyticsLoginBtn').addEventListener('click', function(){ openAuthModal('login'); });
+  qs('#refreshFinanceBtn').addEventListener('click', loadFinanceStats);
   qs('#langSelect').addEventListener('change', function(e){
     applyLanguage(e.target.value);
     if (currentUser) api('/api/auth/me', {method:'PUT', body:JSON.stringify({lang:e.target.value})}).catch(function(){ });
@@ -255,9 +297,21 @@ function refreshTopBar() {
     if (moncashPill) moncashPill.hidden = true;
     if (loginBtn) loginBtn.textContent = 'Espace Agent / Connexion';
   }
-  qsa('#mainNav button').forEach(function(b){ b.classList.toggle('active', b.dataset.view === state.activeView); });
+  qsa('#mainNav button').forEach(function(b){ b.classList.toggle('active', b.dataset.navigate === state.activeRoute.slice(1)); });
 }
-function switchView(name) {
+function findRoute(name) {
+  var routeName = ROUTE_ALIASES[name] || name;
+  return ROUTES.find(function(route) { return route.name === routeName || route.path === routeName; });
+}
+function switchView(name, fromHistory) {
+  var route = findRoute(name);
+  if (!route) {
+    console.error('[NAVIGATION] Route inconnue:', name);
+    return;
+  }
+  if (!fromHistory) history.pushState({ route: route.name }, '', route.path);
+  state.activeRoute = route.path;
+  name = route.view;
   qsa('#app > .view').forEach(function(v){
     var active = v.id === 'view-' + name;
     v.hidden = !active;
@@ -270,10 +324,19 @@ function switchView(name) {
 function renderActiveView(name) {
   if (name === 'home') renderHome();
   else if (name === 'agent') { refreshPrivateViews(); renderAgentView(); }
-  else if (name === 'education') { if(typeof loadCourses==='function') loadCourses(); }
+  else if (name === 'education') { loadCourses().catch(function(){}); }
+  else if (name === 'analytics') { refreshPrivateViews(); loadFinanceStats(); }
   else if (name === 'contact') { /* Vue déjà rendue dans le DOM */ }
   else if (name === 'language') { /* Annuaire déjà rendu */ }
   else if (name === 'team') { /* Vue équipe déjà rendue */ }
+}
+function renderRouteFromLocation() {
+  var route = ROUTES.find(function(item) { return item.path === window.location.pathname; });
+  if (!route) {
+    route = ROUTES[0];
+    history.replaceState({ route: route.name }, '', route.path);
+  }
+  switchView(route.name, true);
 }
 /* ---------- Agent View ---------- */
 function applyLanguage(lang) {
@@ -352,14 +415,14 @@ function handleAuthSubmit(event) {
     if (data.token) saveSession(data);
     closeAuthModal();
     refreshTopBar();
-    switchView('agent');
+    switchView(state.activeRoute === '/analytics' && data.role === 'superadmin' ? 'analytics' : 'workspace');
   }).catch(function(err){ error.textContent = err.message; error.hidden = false; });
 }
 function doLogout() {
   clearSession();
   currentUser = null;
   refreshTopBar();
-  switchView('home');
+  switchView('balart-one');
   toast('Déconnexion effectuée.', 'success');
 }
 function restoreSession() {
@@ -370,7 +433,16 @@ function restoreSession() {
     currentUser = Object.assign({}, stored, user);
     saveSession(currentUser);
     refreshTopBar();
-  }).catch(function(){ clearSession(); currentUser = null; refreshTopBar(); });
+    refreshPrivateViews();
+    if (state.activeRoute === '/analytics') loadFinanceStats();
+    else if (state.activeRoute === '/workspace') renderAgentView();
+  }).catch(function(error){
+    console.error('[AUTH] Échec de restauration de session:', error);
+    clearSession();
+    currentUser = null;
+    refreshTopBar();
+    refreshPrivateViews();
+  });
 }
 
 function loadAndRenderAgentCalls() {
@@ -601,6 +673,9 @@ function bootstrap() {
   renderHomeAgentsAndSolutions();
   restoreSession();
   refreshPrivateViews();
+  window.addEventListener('popstate', renderRouteFromLocation);
+  renderRouteFromLocation();
+  if (state.activeView !== 'education') loadCourses().catch(function(){});
   var savedLang = null;
   try { savedLang = localStorage.getItem('balart_language'); } catch (e) {}
   if (savedLang) { var langSelect=qs('#langSelect'); if(langSelect) langSelect.value=savedLang; applyLanguage(savedLang); }
@@ -807,10 +882,19 @@ function loadFinanceStats() {
   api('/api/admin/finance-stats').then(function(stats){
     var dashboard=qs('#financeDashboard');
     if(dashboard) dashboard.hidden=false;
-    if(qs('#kpiMonCash')) qs('#kpiMonCash').textContent=(stats.revenue_moncash||0).toFixed(2)+' HTG';
-    if(qs('#kpiNatCash')) qs('#kpiNatCash').textContent=(stats.revenue_natcash||0).toFixed(2)+' HTG';
-    if(qs('#kpiActiveMinutes')) qs('#kpiActiveMinutes').textContent=(stats.active_minutes||0)+' min';
-  }).catch(function(){ });
+    if(qs('#analyticsAccessPrompt')) qs('#analyticsAccessPrompt').hidden=true;
+    if(qs('#kpiMonCash')) qs('#kpiMonCash').textContent=(stats.revenue && stats.revenue.moncash_htg || 0).toFixed(2)+' HTG';
+    if(qs('#kpiNatCash')) qs('#kpiNatCash').textContent=(stats.revenue && stats.revenue.natcash_htg || 0).toFixed(2)+' HTG';
+    if(qs('#kpiActiveMinutes')) qs('#kpiActiveMinutes').textContent=(stats.minutes && stats.minutes.reserve || 0)+' min';
+    if(qs('#kpiReplayRate')) qs('#kpiReplayRate').textContent=(stats.replay_rate || 0);
+    if(qs('#financeUpdatedAt')) qs('#financeUpdatedAt').textContent='Mis à jour ' + new Date(stats.updated_at).toLocaleString();
+    if(qs('#financeRecentTickets')) qs('#financeRecentTickets').innerHTML=(stats.recent_tickets || []).map(function(ticket){
+      return '<div class="finance-ticket-row"><strong>' + esc(ticket.ticket_code) + '</strong><span>' + esc(ticket.operator) + ' · ' + Number(ticket.amount_htg).toFixed(0) + ' HTG</span><small>' + esc(ticket.status) + '</small></div>';
+    }).join('') || '<p class="empty-state">Aucun ticket récent.</p>';
+  }).catch(function(error){
+    console.error('[ANALYTICS] Échec du chargement des statistiques:', error);
+    toast('Statistiques financières indisponibles.', 'danger');
+  });
 }
 
 function refreshPrivateViews() {
@@ -818,9 +902,18 @@ function refreshPrivateViews() {
   if (topbar) topbar.classList.toggle('is-authenticated', !!currentUser);
   var pills = qsa('.moncash-pill,.user-pill,#logoutBtn');
   pills.forEach(function(el){ el.hidden = !currentUser; el.classList.toggle('is-authenticated', !!currentUser); });
-  var agentView=qs('#view-agent');
   var adminView=qs('#view-admin');
-  if(agentView) agentView.hidden = !(currentUser && (currentUser.role==='superadmin'||currentUser.role==='teacher'));
+  var agentPrompt=qs('#agentLoginPrompt');
+  var agentConsole=qs('#agentConsole');
+  var agentLogout=qs('#agentLogoutBtn');
+  var financeDashboard=qs('#financeDashboard');
+  var analyticsPrompt=qs('#analyticsAccessPrompt');
+  var staff=!!(currentUser && (currentUser.role==='superadmin'||currentUser.role==='teacher'));
+  if(agentPrompt) agentPrompt.hidden = staff;
+  if(agentConsole) agentConsole.hidden = !staff;
+  if(agentLogout) agentLogout.hidden = !staff;
+  if(financeDashboard) financeDashboard.hidden = !(currentUser && currentUser.role==='superadmin');
+  if(analyticsPrompt) analyticsPrompt.hidden = !!(currentUser && currentUser.role==='superadmin');
   if(adminView) adminView.hidden = !(currentUser && currentUser.role==='superadmin');
 }
 
@@ -1025,10 +1118,19 @@ function loadFinanceStats() {
   api('/api/admin/finance-stats').then(function(stats){
     var dashboard=qs('#financeDashboard');
     if(dashboard) dashboard.hidden=false;
-    if(qs('#kpiMonCash')) qs('#kpiMonCash').textContent=(stats.revenue_moncash||0).toFixed(2)+' HTG';
-    if(qs('#kpiNatCash')) qs('#kpiNatCash').textContent=(stats.revenue_natcash||0).toFixed(2)+' HTG';
-    if(qs('#kpiActiveMinutes')) qs('#kpiActiveMinutes').textContent=(stats.active_minutes||0)+' min';
-  }).catch(function(){ });
+    if(qs('#analyticsAccessPrompt')) qs('#analyticsAccessPrompt').hidden=true;
+    if(qs('#kpiMonCash')) qs('#kpiMonCash').textContent=(stats.revenue && stats.revenue.moncash_htg || 0).toFixed(2)+' HTG';
+    if(qs('#kpiNatCash')) qs('#kpiNatCash').textContent=(stats.revenue && stats.revenue.natcash_htg || 0).toFixed(2)+' HTG';
+    if(qs('#kpiActiveMinutes')) qs('#kpiActiveMinutes').textContent=(stats.minutes && stats.minutes.reserve || 0)+' min';
+    if(qs('#kpiReplayRate')) qs('#kpiReplayRate').textContent=(stats.replay_rate || 0);
+    if(qs('#financeUpdatedAt')) qs('#financeUpdatedAt').textContent='Mis à jour ' + new Date(stats.updated_at).toLocaleString();
+    if(qs('#financeRecentTickets')) qs('#financeRecentTickets').innerHTML=(stats.recent_tickets || []).map(function(ticket){
+      return '<div class="finance-ticket-row"><strong>' + esc(ticket.ticket_code) + '</strong><span>' + esc(ticket.operator) + ' · ' + Number(ticket.amount_htg).toFixed(0) + ' HTG</span><small>' + esc(ticket.status) + '</small></div>';
+    }).join('') || '<p class="empty-state">Aucun ticket récent.</p>';
+  }).catch(function(error){
+    console.error('[ANALYTICS] Échec du chargement des statistiques:', error);
+    toast('Statistiques financières indisponibles.', 'danger');
+  });
 }
 
 function refreshPrivateViews() {
@@ -1036,9 +1138,18 @@ function refreshPrivateViews() {
   if (topbar) topbar.classList.toggle('is-authenticated', !!currentUser);
   var pills = qsa('.moncash-pill,.user-pill,#logoutBtn');
   pills.forEach(function(el){ el.hidden = !currentUser; el.classList.toggle('is-authenticated', !!currentUser); });
-  var agentView=qs('#view-agent');
   var adminView=qs('#view-admin');
-  if(agentView) agentView.hidden = !(currentUser && (currentUser.role==='superadmin'||currentUser.role==='teacher'));
+  var agentPrompt=qs('#agentLoginPrompt');
+  var agentConsole=qs('#agentConsole');
+  var agentLogout=qs('#agentLogoutBtn');
+  var financeDashboard=qs('#financeDashboard');
+  var analyticsPrompt=qs('#analyticsAccessPrompt');
+  var staff=!!(currentUser && (currentUser.role==='superadmin'||currentUser.role==='teacher'));
+  if(agentPrompt) agentPrompt.hidden = staff;
+  if(agentConsole) agentConsole.hidden = !staff;
+  if(agentLogout) agentLogout.hidden = !staff;
+  if(financeDashboard) financeDashboard.hidden = !(currentUser && currentUser.role==='superadmin');
+  if(analyticsPrompt) analyticsPrompt.hidden = !!(currentUser && currentUser.role==='superadmin');
   if(adminView) adminView.hidden = !(currentUser && currentUser.role==='superadmin');
 }
 

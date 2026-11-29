@@ -5,6 +5,8 @@
   "main": "server.js",
   "scripts": {
     "start": "node server.js",
+    "build:native": "node scripts/build-native.js",
+    "pretest": "npm run build:native",
     "test": "node test/master_test.js"
   },
   "license": "UNLICENSED",

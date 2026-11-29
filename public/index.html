@@ -165,8 +165,8 @@
 
       <section id="agents" class="home-agents-section" aria-labelledby="homeAgentsTitle">
         <div class="section-heading">
-          <div><span class="section-kicker">RENCONTREZ VOTRE ÉQUIPE</span><h2 id="homeAgentsTitle">Agents disponibles</h2><p>Choisissez un profil et démarrez votre consultation.</p></div>
-          <button type="button" class="text-link" data-scroll-to="#agents">Voir l'annuaire <span aria-hidden="true">↗</span></button>
+          <div><span class="section-kicker">ACCÈS AGENTS</span><h2 id="homeAgentsTitle">Une équipe connectée à sa console</h2><p>Les agents authentifiés retrouvent les appels et leur espace de travail sécurisé.</p></div>
+          <button type="button" class="text-link" data-navigate="workspace">Ouvrir la console <span aria-hidden="true">↗</span></button>
         </div>
         <div id="homeAgentsList" class="home-agents-grid"></div>
       </section>
@@ -179,30 +179,11 @@
       <section class="console-card legacy-console" aria-label="Console d'appel, agents disponibles">
           <div class="live-widget-head">
             <strong>Console d'appel</strong>
-            <span id="agentsOnlineCount">Annuaire</span>
+            <span id="agentsOnlineCount">Espace agent</span>
           </div>
-          <div id="liveAgentsList" hidden>
-            <div class="live-agent-row">
-              <div class="live-agent-avatar">A</div>
-              <div class="live-agent-info"><strong>Alicia M.</strong><small>Support &amp; Conseil</small></div>
-              <span class="live-agent-status">Disponible</span>
-              <div class="live-agent-price"><b>25 HTG</b><small>par min</small></div>
-              <button type="button" class="live-agent-call" data-agent-index="0" data-action="call-agent">Appeler</button>
-            </div>
-            <div class="live-agent-row">
-              <div class="live-agent-avatar">J</div>
-              <div class="live-agent-info"><strong>Jean-David</strong><small>Assistance Technique</small></div>
-              <span class="live-agent-status">Disponible</span>
-              <div class="live-agent-price"><b>25 HTG</b><small>par min</small></div>
-              <button type="button" class="live-agent-call" data-agent-index="1" data-action="call-agent">Appeler</button>
-            </div>
-            <div class="live-agent-row">
-              <div class="live-agent-avatar">C</div>
-              <div class="live-agent-info"><strong>Clara B.</strong><small>Service Client</small></div>
-              <span class="live-agent-status">Disponible</span>
-              <div class="live-agent-price"><b>25 HTG</b><small>par min</small></div>
-              <button type="button" class="live-agent-call" data-agent-index="2" data-action="call-agent">Appeler</button>
-            </div>
+          <div class="live-agent-row">
+            <div class="live-agent-info"><strong>Aucun profil public vérifié</strong><small>Connectez-vous pour accéder à la console agent.</small></div>
+            <button type="button" class="live-agent-call" data-navigate="workspace">Espace agent</button>
           </div>
       </section>
 
@@ -264,10 +245,10 @@
       </section>
 
       <section class="home-academy-section">
-        <div class="academy-feature-copy"><span class="section-kicker">BAL'ART ACADEMY / FORMATION CONTINUE</span><h2>Le talent local,<br />prêt pour le monde.</h2><p>Des formations en direct aux métiers de la relation client, de l'interprétation et des opérations BPO.</p><button class="btn-call-primary" type="button" data-navigate="education">Découvrir les formations <span aria-hidden="true">→</span></button></div>
+        <div class="academy-feature-copy"><span class="section-kicker">BAL'ART ACADEMY / FORMATION CONTINUE</span><h2>Le talent local,<br />prêt pour le monde.</h2><p>Des formations en direct aux métiers de la relation client, de l'interprétation et des opérations BPO.</p><button class="btn-call-primary" type="button" data-navigate="academy">Découvrir les formations <span aria-hidden="true">→</span></button></div>
         <div class="academy-media">
           <div class="academy-photo-frame"><img src="/assets/academy-live.jpg" alt="Formateur animant une session en direct devant un tableau" loading="lazy" /></div>
-          <div class="academy-sessions"><span class="academy-sessions-heading">PROCHAINES SESSIONS</span><div id="academySessionsPreview"><p class="academy-session-empty">Chargement du calendrier…</p></div><button type="button" class="academy-calendar-link" data-navigate="education">Voir les formations <span aria-hidden="true">→</span></button></div>
+          <div class="academy-sessions"><span class="academy-sessions-heading">PROCHAINES SESSIONS</span><div id="academySessionsPreview"><p class="academy-session-empty">Chargement du calendrier…</p></div><button type="button" class="academy-calendar-link" data-navigate="academy">Voir les formations <span aria-hidden="true">→</span></button></div>
         </div>
       </section>
 
@@ -297,6 +278,34 @@
     <section id="view-education" class="view page-view">
       <div class="page-heading"><span class="section-kicker">BAL'ART ACADEMY</span><h1>Apprendre, pratiquer, évoluer.</h1><p>Formations et sessions diffusées par la communauté Bal'Art.</p></div>
       <div id="courseCatalog" class="course-catalog-grid"><div class="empty-state">Chargement des formations…</div></div>
+    </section>
+
+    <section id="view-billing" class="view page-view">
+      <div class="page-heading"><span class="section-kicker">BAL'ART CONNECT · FACTURATION</span><h1>Forfaits simples, en HTG.</h1><p>Choisissez vos minutes puis payez avec MonCash ou NatCash, comme d’habitude.</p></div>
+      <div class="plans-grid">
+        <article class="plan-card" data-plan="decouverte"><h3 class="plan-name">Découverte</h3><p class="plan-desc">Pour une question rapide, un conseil express.</p><div class="plan-price">250 <small>HTG</small></div><div class="plan-minutes">10 minutes d'appel</div><button type="button" class="btn-call-primary" data-action="choose-plan" data-plan="decouverte">Choisir ce forfait</button></article>
+        <article class="plan-card popular" data-plan="standard"><div class="plan-badge">Le plus choisi</div><h3 class="plan-name">Standard</h3><p class="plan-desc">Le bon équilibre pour un échange approfondi.</p><div class="plan-price">450 <small>HTG</small></div><div class="plan-minutes">20 minutes d'appel</div><button type="button" class="btn-call-primary" data-action="choose-plan" data-plan="standard">Choisir ce forfait</button></article>
+        <article class="plan-card" data-plan="pro"><h3 class="plan-name">Pro</h3><p class="plan-desc">Session longue pour les dossiers complexes.</p><div class="plan-price">650 <small>HTG</small></div><div class="plan-minutes">30 minutes d'appel</div><button type="button" class="btn-call-primary" data-action="choose-plan" data-plan="pro">Choisir ce forfait</button></article>
+      </div>
+    </section>
+
+    <section id="view-analytics" class="view page-view">
+      <div class="page-heading"><span class="section-kicker">BAL'ART CONNECT · ANALYTICS</span><h1>Analytique financière</h1><p>Les indicateurs financiers sont réservés au compte SuperAdmin.</p></div>
+      <div id="analyticsAccessPrompt" class="empty-state">
+        <p>Connectez-vous avec un compte SuperAdmin pour consulter les revenus et les tickets.</p>
+        <button type="button" class="btn-call-primary" id="analyticsLoginBtn">Connexion SuperAdmin</button>
+      </div>
+      <section id="financeDashboard" class="finance-dashboard" hidden>
+        <div class="finance-dashboard-header"><div><span class="finance-kicker">SUPERADMIN · MÉTRIQUES LIVE</span><h2>Tableau de bord financier</h2></div><button type="button" class="hero-sub-btn" id="refreshFinanceBtn">Actualiser en direct</button></div>
+        <div class="finance-kpi-grid">
+          <article class="finance-kpi-card"><span>Revenus MonCash HTG</span><strong id="kpiMonCash">0.00 HTG</strong></article>
+          <article class="finance-kpi-card"><span>Revenus NatCash HTG</span><strong id="kpiNatCash">0.00 HTG</strong></article>
+          <article class="finance-kpi-card"><span>Minutes Actives</span><strong id="kpiActiveMinutes">0 min</strong></article>
+          <article class="finance-kpi-card"><span>Taux de reprise</span><strong id="kpiReplayRate">0%</strong></article>
+        </div>
+        <div class="finance-tickets"><h3>Tickets récents</h3><div id="financeRecentTickets" class="finance-recent-list"></div></div>
+        <small id="financeUpdatedAt" class="finance-updated"></small>
+      </section>
     </section>
 
     <section id="view-team" class="view page-view">
@@ -375,18 +384,6 @@
         <button type="button" class="hero-sub-btn" id="checkBalanceBtn" style="width:100%;margin-top:10px;">Vérifier mon solde</button>
         <div id="agentCallsList" class="agent-calls-list"></div>
       </div>
-
-      <section id="financeDashboard" class="finance-dashboard" hidden>
-        <div class="finance-dashboard-header"><div><span class="finance-kicker">SUPERADMIN · MÉTRIQUES LIVE</span><h3>Tableau de Bord Financier &amp; Métriques Live</h3></div><button type="button" class="hero-sub-btn" id="refreshFinanceBtn">Actualiser en direct</button></div>
-        <div class="finance-kpi-grid">
-          <article class="finance-kpi-card"><span>Revenus MonCash HTG</span><strong id="kpiMonCash">0.00 HTG</strong></article>
-          <article class="finance-kpi-card"><span>Revenus NatCash HTG</span><strong id="kpiNatCash">0.00 HTG</strong></article>
-          <article class="finance-kpi-card"><span>Minutes Actives</span><strong id="kpiActiveMinutes">0 min</strong></article>
-          <article class="finance-kpi-card"><span>Taux de reprise</span><strong id="kpiReplayRate">0%</strong></article>
-        </div>
-        <div class="finance-tickets"><h4>Tickets récents</h4><div id="financeRecentTickets" class="finance-recent-list"></div></div>
-        <small id="financeUpdatedAt" class="finance-updated"></small>
-      </section>
 
       <div id="agentRingBadge" class="agent-ringing-badge" hidden><span aria-hidden="true">●</span> Nouveau client payé — décrochez</div>
       <span id="agentStatus" hidden></span><span id="agentWelcome" hidden></span>
