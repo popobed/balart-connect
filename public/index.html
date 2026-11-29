@@ -8,12 +8,18 @@
   <meta http-equiv="Expires" content="0" />
   <meta name="theme-color" content="#050507" />
   <meta name="description" content="Bal'Art Connect, téléconsultation et interprétation à la demande en Haïti." />
+  <meta property="og:type" content="website" />
+  <meta property="og:title" content="Bal'Art Connect — Fini les malentendus." />
+  <meta property="og:description" content="Interprétation, service client et téléconsultation en créole, français et anglais, 24h/24." />
+  <meta property="og:image" content="/assets/hero-poster.jpg" />
+  <link rel="canonical" href="/" />
   <title>Bal'Art Connect — Téléconsultation &amp; interprétation</title>
   <link id="favicon" rel="icon" type="image/svg+xml" href="" />
-  <link rel="stylesheet" href="styles.css?v=8" />
+  <link rel="stylesheet" href="styles.css?v=10" />
+  <script type="application/ld+json">{"@context":"https://schema.org","@type":"Organization","name":"Bal'Art Connect","slogan":"Fini les malentendus.","address":{"@type":"PostalAddress","streetAddress":"MEYOTTE 35, Rue Corlette","addressLocality":"Pétion-Ville","addressCountry":"HT"},"telephone":"+50935321755","openingHours":"Mo-Su 00:00-23:59"}</script>
 </head>
 <body>
-
+  <a class="skip-link" href="#app">Aller au contenu</a>
   <canvas id="bg-3d-canvas"></canvas>
 
   <div id="authModal" class="auth-modal" hidden>
@@ -59,10 +65,27 @@
       <label class="auth-field payment-phone-label" for="payPhone">Numéro de téléphone (Haïti / +509)
         <input type="tel" id="payPhone" placeholder="+509XXXXXXXX" autocomplete="tel" inputmode="tel" />
       </label>
+      <div class="call-options-grid">
+        <label class="auth-field">Langue source
+          <select id="callSourceLanguage"><option value="ht" selected>HT · Kreyòl ayisyen</option><option value="fr">FR · Français</option><option value="en">EN · English</option><option value="es">ES · Español</option></select>
+        </label>
+        <label class="auth-field">Langue cible
+          <select id="callTargetLanguage"><option value="fr" selected>FR · Français</option><option value="ht">HT · Kreyòl ayisyen</option><option value="en">EN · English</option><option value="es">ES · Español</option></select>
+        </label>
+        <label class="auth-field">Canal
+          <select id="callChannel"><option value="audio" selected>Audio OPI</option><option value="video">Vidéo VRI</option></select>
+        </label>
+        <label class="auth-field">Département
+          <input id="callDepartmentCode" type="text" value="OPS" maxlength="15" autocomplete="off" />
+        </label>
+        <label class="auth-field">Centre de coûts
+          <input id="callCostCenter" type="text" value="BPO" maxlength="15" autocomplete="off" />
+        </label>
+      </div>
       <div class="payment-method-label">Choisissez votre moyen de paiement :</div>
       <div class="payment-providers">
-        <button type="button" class="btn-moncash" id="payMonCash"><span class="provider-dot"></span><span class="provider-text"><strong>MonCash</strong><small>Débit instantané</small></span></button>
-        <button type="button" class="btn-natcash" id="payNatCash"><span class="provider-dot"></span><span class="provider-text"><strong>NatCash</strong><small>Débit instantané</small></span></button>
+        <button type="button" class="btn-moncash" id="payMonCash"><span class="provider-dot"></span><span class="provider-text"><strong>MonCash</strong><small>Sandbox isolé · Tranzak live si configuré</small></span></button>
+        <button type="button" class="btn-natcash" id="payNatCash"><span class="provider-dot"></span><span class="provider-text"><strong>NatCash</strong><small>Sandbox isolé · Tranzak live si configuré</small></span></button>
       </div>
       <div class="payment-tabs" role="tablist" aria-label="Options de paiement">
         <button type="button" class="payment-tab active" id="paymentTabNew" data-payment-tab="new" role="tab" aria-selected="true">Nouveau forfait</button>
@@ -92,38 +115,50 @@
     </div>
   </div>
 
+  <div class="utility-bar" aria-label="Barre utilitaire">
+    <div class="utility-inner">
+      <div class="utility-languages" aria-label="Sélection de langue">
+        <button type="button" data-lang="fr" class="active">FR</button>
+        <button type="button" data-lang="en">EN</button>
+        <button type="button" data-lang="ht">HT</button>
+      </div>
+      <button type="button" class="utility-login" id="utilityLoginBtn">Connexion</button>
+    </div>
+  </div>
+
   <header id="topBar" class="topbar">
-    <div class="topbar-left">
-      <div id="navLogo" class="nav-logo"></div>
-      <div class="brand-lockup">
-        <span class="brand-title">Bal'Art <span class="brand-accent">Connect</span></span>
-        <span class="brand-sub" id="brandTagline">Téléconsultation · interprétation</span>
-      </div>
-    </div>
-    <div class="topbar-center">
-      <div id="wsStatusPill" class="ws-status-pill connecting" aria-live="polite">
-        <span class="ws-pulse"></span>
-        <span id="wsStatusText">● Agents en ligne</span>
-      </div>
+    <div class="topbar-inner">
+      <a class="topbar-left" href="/balart-one" data-navigate="balart-one" aria-label="Bal'Art Connect, accueil">
+        <span id="navLogo" class="nav-logo"></span>
+        <span class="brand-lockup">
+          <span class="brand-title">Bal'Art <span class="brand-accent">Connect</span></span>
+          <span class="brand-sub" id="brandTagline">Infrastructure BPO · Haïti</span>
+        </span>
+      </a>
       <nav id="mainNav" class="main-nav nav-links" aria-label="Navigation principale"></nav>
-    </div>
-    <div class="topbar-right">
-      <select id="langSelect" class="lang-select" aria-label="Langue">
-        <option value="fr">FR</option>
-        <option value="ht">HT</option>
-        <option value="en">EN</option>
-      </select>
-      <div class="moncash-pill" id="moncashPill" title="Solde MonCash et minutes" hidden>
-        <span class="moncash-icon">◈</span>
-        <span id="moncashBalance">0.00</span> <span class="moncash-unit">HTG</span>
+      <div class="topbar-right">
+        <div id="wsStatusPill" class="ws-status-pill connecting" aria-live="polite">
+          <span class="ws-pulse"></span>
+          <span id="wsStatusText">SLA · Vérification…</span>
+        </div>
+        <button type="button" class="btn-agent-access" id="btnCallNow">Lancer une session</button>
+        <select id="langSelect" class="lang-select" aria-label="Langue">
+          <option value="fr">FR</option>
+          <option value="ht">HT</option>
+          <option value="en">EN</option>
+        </select>
+        <div class="moncash-pill" id="moncashPill" title="Solde MonCash et minutes" hidden>
+          <span class="moncash-icon">◈</span>
+          <span id="moncashBalance">0.00</span> <span class="moncash-unit">HTG</span>
+        </div>
+        <div class="user-pill" id="userPill" hidden>
+          <span class="user-role-badge" id="userRoleBadge"></span>
+          <span id="userHandle"></span>
+          <button class="ghost small" id="logoutBtn" type="button">Déconnexion</button>
+        </div>
+        <button type="button" class="btn-agent-access" id="resumeNavbarBtn">Reprendre un appel</button>
+        <button class="btn-agent-access" id="loginBtn" type="button">Bal'Art ONE</button>
       </div>
-      <div class="user-pill" id="userPill" hidden>
-        <span class="user-role-badge" id="userRoleBadge"></span>
-        <span id="userHandle"></span>
-        <button class="ghost small" id="logoutBtn" type="button">Déconnexion</button>
-      </div>
-      <button type="button" class="btn-agent-access" id="resumeNavbarBtn">Reprendre un appel</button>
-      <button class="btn-agent-access" id="loginBtn" type="button">Espace Pro</button>
     </div>
   </header>
 
@@ -131,12 +166,12 @@
     <section id="view-home" class="view active home-landing">
       <div class="hero-grid">
         <div class="hero-copy">
-          <div class="hero-eyebrow">BAL'ART CONNECT <span class="hero-eyebrow-divider">/</span> RÉSEAU BPO HAÏTIEN</div>
-          <h1>La voix de votre entreprise,<br /><span>disponible à la seconde.</span></h1>
-          <p class="hero-lead">Un réseau d'agents BPO et d'interprètes vérifiés, disponible 24/7. Lancez votre service avec paiement instantané MonCash ou NatCash.</p>
+          <div class="hero-eyebrow">INFRASTRUCTURE BPO, TÉLÉCONSULTATION &amp; RÈGLEMENT DÉTERMINISTE</div>
+          <h1>L'interprétation critique et le pont financier Haïti — US exécutés en temps réel.</h1>
+          <p class="hero-lead">Connectez-vous à un interprète OPI/VRI en moins de 10 secondes. Les règlements MonCash, NatCash et Tranzak sont tracés et scellés cryptographiquement.</p>
           <div class="hero-cta-row">
-            <button type="button" class="btn-call-primary" id="btnCallNow">Parler à un agent libre</button>
-            <button type="button" class="hero-sub-btn" data-scroll-to="#solutions">Découvrir nos solutions <span aria-hidden="true">→</span></button>
+            <button type="button" class="btn-call-primary" data-action="open-payment">Démarrer sur Bal'Art ONE</button>
+            <button type="button" class="hero-sub-btn" data-navigate="contact" data-scroll-to="#contactForm">Programme Pilote US · Risque Zéro</button>
           </div>
         </div>
 
@@ -146,21 +181,24 @@
             <span class="hero-agent-verified"><i aria-hidden="true">✓</i> Réseau vérifié · FR / EN / HT / ES</span>
           </div>
           <figcaption class="hero-agent-details">
-            <span class="hero-agent-caption"><small>VISUEL REPRÉSENTATIF · SUPPORT CLIENT · BPO</small><strong>Une écoute humaine, sans frontières.</strong></span>
-            <div class="hero-float-stack">
-              <div class="hero-float-card hero-float-response"><span class="float-signal">&lt; 10s</span><span><strong>Temps de réponse</strong><small>Prise en charge rapide</small></span></div>
-              <div class="hero-float-card hero-float-payment"><span class="float-check">✓</span><span><strong>MonCash / NatCash</strong><small>Paiement vérifié</small></span></div>
-            </div>
+            <div class="hero-network-badge"><span class="ws-pulse"></span><span><strong>24/7 · Pétion-Ville &amp; Global</strong><small>Couverture opérationnelle</small></span></div>
           </figcaption>
         </figure>
-        <div class="hero-float-card hero-float-session"><span class="float-indicator"></span><span><strong>Session Active</strong><small>FR / EN / HT</small></span></div>
       </div>
 
       <section class="metrics-strip" aria-label="Indicateurs de service">
-        <div><strong>24/7</strong><span>Disponibilité</span></div>
-        <div><strong>&lt; 10 s</strong><span>Connexion visée</span></div>
-        <div><strong>2</strong><span>Modes de paiement</span></div>
-        <div><strong>100 %</strong><span>Évaluations vérifiées</span></div>
+        <div><strong>&lt; 10 s</strong><span>Connexion OPI/VRI</span></div>
+        <div><strong id="heroSlaMetric">—</strong><span>Disponibilité mesurée</span></div>
+        <div><strong>SHA-256</strong><span>Grand livre déterministe</span></div>
+      </section>
+
+      <section class="architecture-section" aria-labelledby="architectureTitle">
+        <div class="section-heading"><div><span class="section-kicker">UNE PLATEFORME · TROIS PILIERS</span><h2 id="architectureTitle">Conçue pour les opérations critiques.</h2></div></div>
+        <div class="architecture-grid">
+          <article class="architecture-card"><span class="architecture-index">01 / ROUTAGE</span><h3>Routage OPI / VRI instantané</h3><p>Audio HD et vidéo WebRTC pour les échanges médicaux, juridiques et le service client.</p></article>
+          <article class="architecture-card"><span class="architecture-index">02 / FINTECH</span><h3>Pont FinTech hybride</h3><p>Forfaits HTG 250 / 450 / 650, MonCash, NatCash et Tranzak avec idempotence stricte.</p></article>
+          <article class="architecture-card"><span class="architecture-index">03 / AUDIT</span><h3>Audit cryptographique Jour 1</h3><p>Calculs int64_t et preuves SHA-256 vérifiables publiquement sur le statut SLA.</p></article>
+        </div>
       </section>
 
       <section id="agents" class="home-agents-section" aria-labelledby="homeAgentsTitle">
@@ -200,6 +238,7 @@
         </div>
         <div class="plans-grid" id="plansGrid">
           <article class="plan-card" data-plan="decouverte">
+            <span class="plan-environment">Sandbox isolé / Production</span>
             <h3 class="plan-name">Découverte</h3>
             <p class="plan-desc">Pour une question rapide, un conseil express.</p>
             <div class="plan-price">250 <small>HTG</small></div>
@@ -208,6 +247,7 @@
           </article>
           <article class="plan-card popular" data-plan="standard">
             <div class="plan-badge">Le plus choisi</div>
+            <span class="plan-environment">Sandbox isolé / Production</span>
             <h3 class="plan-name">Standard</h3>
             <p class="plan-desc">Le bon équilibre pour un échange approfondi.</p>
             <div class="plan-price">450 <small>HTG</small></div>
@@ -215,6 +255,7 @@
             <button type="button" class="btn-call-primary" data-action="choose-plan" data-plan="standard" data-plan-minutes="20" data-plan-amount="450">Choisir ce forfait</button>
           </article>
           <article class="plan-card" data-plan="pro">
+            <span class="plan-environment">Sandbox isolé / Production</span>
             <h3 class="plan-name">Pro</h3>
             <p class="plan-desc">Session longue pour les dossiers complexes.</p>
             <div class="plan-price">650 <small>HTG</small></div>
@@ -222,6 +263,11 @@
             <button type="button" class="btn-call-primary" data-action="choose-plan" data-plan="pro" data-plan-minutes="30" data-plan-amount="650">Choisir ce forfait</button>
           </article>
         </div>
+      </section>
+
+      <section class="pilot-section" aria-labelledby="pilotTitle">
+        <div class="pilot-copy"><span class="section-kicker">DESIGN PARTNER · RISQUE ZÉRO</span><h2 id="pilotTitle">Testez le pont Haïti — US sur un plafond maîtrisé.</h2><p>Un plafond de test capé, des preuves d'audit Merkle publiques et des indicateurs SLA issus de sondes persistées.</p></div>
+        <button type="button" class="btn-call-primary" data-navigate="contact" data-scroll-to="#contactForm">Ouvrir le formulaire pilote</button>
       </section>
 
       <section class="guarantees-section">
@@ -282,10 +328,15 @@
 
     <section id="view-billing" class="view page-view">
       <div class="page-heading"><span class="section-kicker">BAL'ART CONNECT · FACTURATION</span><h1>Forfaits simples, en HTG.</h1><p>Choisissez vos minutes puis payez avec MonCash ou NatCash, comme d’habitude.</p></div>
+      <article class="wallet-panel">
+        <div><span class="section-kicker">SOLDE D’APPEL PAR NUMÉRO</span><h2>Reprendre vos minutes</h2><p>Le solde représente les secondes d’appel restantes, pas un portefeuille d’argent rechargeable.</p></div>
+        <div class="wallet-lookup"><label for="billingPhone">Numéro +509</label><input id="billingPhone" type="tel" placeholder="+509XXXXXXXX" inputmode="tel" autocomplete="tel" /><button type="button" class="btn-call-primary" id="billingBalanceBtn">Vérifier le solde</button><small id="billingBalanceResult" aria-live="polite"></small><a id="billingReceiptLink" class="receipt-download" hidden download>Télécharger le reçu SHA-256</a></div>
+      </article>
+      <div class="sandbox-notice"><strong>Mode de paiement explicite</strong><span>MonCash/NatCash utilisent le sandbox local tant qu’aucun flux marchand live n’est configuré. Ces tickets sont séparés des indicateurs Tranzak live.</span></div>
       <div class="plans-grid">
-        <article class="plan-card" data-plan="decouverte"><h3 class="plan-name">Découverte</h3><p class="plan-desc">Pour une question rapide, un conseil express.</p><div class="plan-price">250 <small>HTG</small></div><div class="plan-minutes">10 minutes d'appel</div><button type="button" class="btn-call-primary" data-action="choose-plan" data-plan="decouverte">Choisir ce forfait</button></article>
-        <article class="plan-card popular" data-plan="standard"><div class="plan-badge">Le plus choisi</div><h3 class="plan-name">Standard</h3><p class="plan-desc">Le bon équilibre pour un échange approfondi.</p><div class="plan-price">450 <small>HTG</small></div><div class="plan-minutes">20 minutes d'appel</div><button type="button" class="btn-call-primary" data-action="choose-plan" data-plan="standard">Choisir ce forfait</button></article>
-        <article class="plan-card" data-plan="pro"><h3 class="plan-name">Pro</h3><p class="plan-desc">Session longue pour les dossiers complexes.</p><div class="plan-price">650 <small>HTG</small></div><div class="plan-minutes">30 minutes d'appel</div><button type="button" class="btn-call-primary" data-action="choose-plan" data-plan="pro">Choisir ce forfait</button></article>
+        <article class="plan-card" data-plan="decouverte"><h3 class="plan-name">Découverte</h3><p class="plan-desc">Pour une question rapide, un conseil express.</p><div class="plan-price">250 <small>HTG</small></div><div class="plan-minutes">10 minutes · 25 HTG/min</div><button type="button" class="btn-call-primary" data-action="choose-plan" data-plan="decouverte">Choisir ce forfait</button></article>
+        <article class="plan-card popular" data-plan="standard"><div class="plan-badge">Le plus choisi</div><h3 class="plan-name">Standard</h3><p class="plan-desc">Le bon équilibre pour un échange approfondi.</p><div class="plan-price">450 <small>HTG</small></div><div class="plan-minutes">20 minutes · 22,50 HTG/min</div><button type="button" class="btn-call-primary" data-action="choose-plan" data-plan="standard">Choisir ce forfait</button></article>
+        <article class="plan-card" data-plan="pro"><h3 class="plan-name">Pro</h3><p class="plan-desc">Session longue pour les dossiers complexes.</p><div class="plan-price">650 <small>HTG</small></div><div class="plan-minutes">30 minutes · 21,67 HTG/min</div><button type="button" class="btn-call-primary" data-action="choose-plan" data-plan="pro">Choisir ce forfait</button></article>
       </div>
     </section>
 
@@ -296,41 +347,100 @@
         <button type="button" class="btn-call-primary" id="analyticsLoginBtn">Connexion SuperAdmin</button>
       </div>
       <section id="financeDashboard" class="finance-dashboard" hidden>
-        <div class="finance-dashboard-header"><div><span class="finance-kicker">SUPERADMIN · MÉTRIQUES LIVE</span><h2>Tableau de bord financier</h2></div><button type="button" class="hero-sub-btn" id="refreshFinanceBtn">Actualiser en direct</button></div>
+        <div class="finance-dashboard-header"><div><span class="finance-kicker">OPÉRATIONS · DONNÉES PERSISTÉES</span><h2>Tableau de bord décisionnel</h2></div><button type="button" class="hero-sub-btn" id="refreshFinanceBtn">Actualiser les données</button></div>
         <div class="finance-kpi-grid">
-          <article class="finance-kpi-card"><span>Revenus MonCash HTG</span><strong id="kpiMonCash">0.00 HTG</strong></article>
-          <article class="finance-kpi-card"><span>Revenus NatCash HTG</span><strong id="kpiNatCash">0.00 HTG</strong></article>
-          <article class="finance-kpi-card"><span>Minutes Actives</span><strong id="kpiActiveMinutes">0 min</strong></article>
-          <article class="finance-kpi-card"><span>Taux de reprise</span><strong id="kpiReplayRate">0%</strong></article>
+          <article class="finance-kpi-card"><span>Sessions Tranzak live</span><strong id="kpiLiveSessions">—</strong></article>
+          <article class="finance-kpi-card"><span>Durée moyenne live</span><strong id="kpiAverageDuration">—</strong></article>
+          <article class="finance-kpi-card"><span>Revenus live</span><strong id="kpiLiveRevenue">—</strong></article>
+          <article class="finance-kpi-card"><span>Minutes d’appel restantes live</span><strong id="kpiActiveMinutes">—</strong></article>
         </div>
-        <div class="finance-tickets"><h3>Tickets récents</h3><div id="financeRecentTickets" class="finance-recent-list"></div></div>
+        <div class="analytics-grid">
+          <section class="finance-tickets"><h3>Dépenses par langue cible · live</h3><div id="financeLanguages" class="finance-recent-list"></div></section>
+          <section class="finance-tickets"><h3>Audit SHA-256 / Merkle</h3><p><span id="merkleEventCount">—</span> événements · <code id="merkleRootValue">En attente</code></p><span id="merkleAuditStatus" class="audit-status">Vérification en attente</span></section>
+        </div>
+        <div class="finance-sandbox"><strong>Sandbox isolé</strong><span id="sandboxTicketSummary">Chargement des métriques sandbox…</span></div>
+        <div class="finance-tickets"><h3>Tickets récents · mode visible</h3><div id="financeRecentTickets" class="finance-recent-list"></div></div>
         <small id="financeUpdatedAt" class="finance-updated"></small>
       </section>
     </section>
 
+    <section id="view-trust" class="view page-view">
+      <div class="page-heading"><span class="section-kicker">INFRASTRUCTURE · PREUVES PERSISTÉES</span><h1>Télémétrie &amp; SLA Temps Réel</h1><p>Mesures issues des sondes persistées, chaînées par SHA-256. Aucune valeur simulée.</p></div>
+      <section class="sla-dashboard" aria-live="polite">
+        <div class="sla-dashboard-header">
+          <div><span class="section-kicker">ÉTAT DU SYSTÈME</span><h2 id="slaStatus" class="sla-status degraded">Chargement…</h2></div>
+          <div class="sla-actions"><button type="button" class="hero-sub-btn" id="slaRefreshBtn">Actualiser</button><button type="button" class="btn-call-primary" id="slaVerifyBtn">Vérifier le journal d’audit infalsifiable</button></div>
+        </div>
+        <div class="sla-kpi-grid">
+          <article class="sla-kpi-card"><span>Disponibilité mesurée</span><strong id="slaUptime">—</strong><small id="slaPeriod">Période en cours de mesure</small></article>
+          <article class="sla-kpi-card"><span>Sondes vérifiées</span><strong id="slaProbes">—</strong></article>
+          <article class="sla-kpi-card"><span>Temps de réponse médian</span><strong id="slaP50">—</strong></article>
+          <article class="sla-kpi-card"><span>99e centile</span><strong id="slaP99">—</strong></article>
+          <article class="sla-kpi-card"><span>Reprises automatiques</span><strong id="slaFailovers">—</strong></article>
+          <article class="sla-kpi-card"><span>Démarré le</span><strong id="slaStartedAt">—</strong></article>
+        </div>
+        <div class="sla-hash-panel"><span>Hash de la dernière sonde</span><code id="slaProbeHash">Aucune sonde persistée</code><span id="slaChainStatus">Chaîne en attente de vérification</span><p id="slaVerificationResult" role="status"></p></div>
+      </section>
+    </section>
+
     <section id="view-team" class="view page-view">
-      <div class="page-heading"><span class="section-kicker">LES ARCHITECTES</span><h1>Une vision, trois expertises.</h1><p>Les personnes qui construisent Bal'Art Connect et font avancer sa mission.</p></div>
-      <div class="team-grid">
-        <article class="team-member"><span class="team-index">01 / DIRECTION</span><h2>Ansy Luckens Brizard</h2><p>Fondateur &amp; PDG (CEO) | Directeur des Opérations BPO &amp; Interprétation OPI/VRI (EN/FR/HT)</p><a href="tel:+50935321755">+509 3532-1755</a><a href="mailto:luckensansyb@gmail.com">luckensansyb@gmail.com</a></article>
-        <article class="team-member"><span class="team-index">02 / INGÉNIERIE</span><h2>Mulet Obed</h2><p>Systems &amp; Core Software Engineer | C11, Rust &amp; Cyber-Defensive Architectures (Co-Architecte de la plateforme)</p><a href="tel:+50933889152">+509 3388-9152</a><a href="mailto:geniusalgorithm35@gmail.com">geniusalgorithm35@gmail.com</a></article>
-        <article class="team-member"><span class="team-index">03 / ARCHITECTURE</span><h2>Sylvain Jhammy</h2><p>Strategic Systems Architect | Enterprise &amp; Solutions Architect (Co-Architecte de la plateforme)</p><a href="tel:+50942602051">+509 4260-2051</a><a href="mailto:jhamsecretwarskaizoku@gmail.com">jhamsecretwarskaizoku@gmail.com</a></article>
-      </div>
+      <div class="page-heading"><span class="section-kicker">LES ARCHITECTES</span><h1>L'équipe derrière Bal'Art Connect</h1><p>Nous construisons des échanges plus clairs, plus accessibles et vérifiables.</p></div>
+      <div class="team-grid" id="teamGrid"></div>
+      <section class="team-mission">
+        <div><span class="section-kicker">NOTRE HISTOIRE / NOTRE MISSION</span><h2>Faire disparaître les malentendus, partout au quotidien.</h2><p>Bal'Art Connect réunit interprétation, service client et téléconsultation autour d'un même objectif : transmettre l'information juste, au bon moment.</p></div>
+        <div class="team-mission-placeholder" role="img" aria-label="Photo d'équipe à fournir"><span>Photo d'équipe</span><strong>[À FOURNIR]</strong></div>
+      </section>
+      <section class="values-grid" aria-label="Nos valeurs">
+        <article><span>01</span><h3>Précision</h3><p>Chaque mot compte dans les échanges sensibles.</p></article>
+        <article><span>02</span><h3>Disponibilité</h3><p>Un dispositif conçu pour répondre, jour et nuit.</p></article>
+        <article><span>03</span><h3>Vérifiabilité</h3><p>La qualité doit pouvoir être contrôlée et tracée.</p></article>
+      </section>
     </section>
 
     <section id="view-contact" class="view page-view">
       <div class="page-heading"><span class="section-kicker">NOUS JOINDRE</span><h1>Parlons de votre projet.</h1><p>Une équipe, plusieurs expertises. Nous sommes là pour vous répondre.</p></div>
-      <div class="contact-departments">
-        <a href="mailto:luckensansyb@gmail.com" class="contact-department"><span>01</span><strong>Direction Générale</strong><small>Stratégie, partenariats et opérations</small><b>Écrire à la direction ↗</b></a>
-        <a href="https://wa.me/50935321755" target="_blank" rel="noopener noreferrer" class="contact-department"><span>02</span><strong>Téléconsultation &amp; Support 24/7</strong><small>Appels, forfaits et assistance client</small><b>Ouvrir WhatsApp ↗</b></a>
-        <a href="mailto:geniusalgorithm35@gmail.com" class="contact-department"><span>03</span><strong>Ingénierie &amp; Sécurité</strong><small>Architecture et sécurité de la plateforme</small><b>Écrire à l'ingénierie ↗</b></a>
-        <a href="mailto:luckensansyb@gmail.com?subject=Recrutement%20Bal'Art%20Academy" class="contact-department"><span>04</span><strong>Recrutement Agents &amp; Académie</strong><small>Rejoindre l'équipe ou proposer une formation</small><b>Nous rejoindre ↗</b></a>
+      <div class="contact-departments" id="contactDepartments"></div>
+      <div class="contact-hq-grid">
+        <section class="hq-panel">
+          <span class="section-kicker">SIÈGE SOCIAL</span>
+          <h2 id="contactAddressTitle">MEYOTTE 35</h2>
+          <p id="contactAddress">Rue Corlette / Pétion-Ville / Haïti</p>
+          <div class="hq-open"><i></i> <span id="contactHours">Ouvert 24h/24, 7j/7</span></div>
+          <a id="contactWhatsApp" class="btn-call-primary contact-whatsapp" href="#" target="_blank" rel="noopener noreferrer">Contacter sur WhatsApp</a>
+          <div class="hq-placeholder" role="img" aria-label="Photo du local à fournir"><span>Photo du local</span><strong>[À FOURNIR]</strong></div>
+        </section>
+        <form id="contactForm" class="contact-form" novalidate>
+          <span class="section-kicker">MESSAGE DIRECT</span>
+          <h2>Écrivez-nous</h2>
+          <label for="contactName">Votre nom<input id="contactName" name="name" type="text" autocomplete="name" required /></label>
+          <small class="field-error" id="contactNameError"></small>
+          <label for="contactEmail">Votre adresse e-mail<input id="contactEmail" name="email" type="email" autocomplete="email" required /></label>
+          <small class="field-error" id="contactEmailError"></small>
+          <label for="contactPhone">Téléphone (optionnel)<input id="contactPhone" name="phone" type="tel" autocomplete="tel" /></label>
+          <small class="field-error" id="contactPhoneError"></small>
+          <label for="departement">Département<select id="departement" name="department" required><option value="direction">Direction Générale</option><option value="support">Téléconsultation &amp; Support 24/7</option><option value="ingenierie">Ingénierie &amp; Sécurité</option><option value="recrutement">Recrutement &amp; Académie</option></select></label>
+          <small class="field-error" id="contactDepartmentError"></small>
+          <label for="contactMessage">Votre message<textarea id="contactMessage" name="message" rows="5" required></textarea></label>
+          <small class="field-error" id="contactMessageError"></small>
+          <input type="text" name="website" tabindex="-1" autocomplete="off" aria-hidden="true" class="honeypot" />
+          <button id="contactSubmit" class="btn-call-primary" type="submit">Envoyer le message</button>
+          <p id="contactFormStatus" class="form-status" aria-live="polite"></p>
+        </form>
       </div>
-      <div class="contact-hq-grid"><section class="hq-panel"><span class="section-kicker">SIÈGE SOCIAL</span><h2>MEYOTTE 35</h2><p>Rue Corlette / Pétion-Ville<br />Haïti</p><div class="hq-open"><i></i> Ouvert 24h/24, 7j/7</div><a class="btn-call-primary contact-whatsapp" href="https://wa.me/50935321755" target="_blank" rel="noopener noreferrer">Contacter sur WhatsApp</a></section><form id="contactForm" class="contact-form"><span class="section-kicker">MESSAGE DIRECT</span><h2>Écrivez-nous</h2><label>Votre nom<input name="name" type="text" autocomplete="name" required /></label><label>Votre adresse e-mail<input name="email" type="email" autocomplete="email" required /></label><label>Département<select name="department"><option>Direction Générale</option><option>Téléconsultation &amp; Support</option><option>Ingénierie &amp; Sécurité</option><option>Recrutement Agents &amp; Académie</option></select></label><label>Votre message<textarea name="message" rows="4" required></textarea></label><button class="btn-call-primary" type="submit">Préparer le message</button><p id="contactFormStatus" class="form-status" aria-live="polite"></p></form></div>
+    </section>
+
+    <section id="view-architecture" class="view page-view">
+      <div class="page-heading"><span class="section-kicker">ARCHITECTURE · DSI</span><h1>Une plateforme mesurable et résiliente.</h1><p>Services Express, moteur C11, Turso/SQLite, WebSocket et journal d’audit SHA-256.</p></div>
+      <div class="architecture-grid" aria-label="Schéma d'architecture">
+        <article class="architecture-card"><span class="architecture-index">01 / ACCÈS</span><h3>Web &amp; API Express</h3><p>Routage sécurisé, API publiques et fallback SPA.</p></article>
+        <article class="architecture-card"><span class="architecture-index">02 / MÉTIERS</span><h3>C11 &amp; WebSocket</h3><p>Signalisation temps réel, appels audio/vidéo et continuité des sessions.</p></article>
+        <article class="architecture-card"><span class="architecture-index">03 / DONNÉES</span><h3>SQLite / Turso</h3><p>Persistance hybride avec retraits, tickets et télémétrie vérifiable.</p></article>
+      </div>
     </section>
 
     <section id="view-legal" class="view page-view legal-view">
       <div class="page-heading"><span class="section-kicker">BAL'ART CONNECT</span><h1>Mentions légales &amp; confidentialité</h1><p>Informations sur l'éditeur et les données utilisées pour le service.</p></div>
-      <article class="legal-copy"><h2>Éditeur</h2><p>Bal'Art Connect, MEYOTTE 35, Rue Corlette, Pétion-Ville, Haïti. Contact : <a href="mailto:luckensansyb@gmail.com">luckensansyb@gmail.com</a>.</p><h2>Données et appels</h2><p>Les informations nécessaires à l'authentification, aux inscriptions, aux tickets de paiement et à la continuité des appels sont traitées par la plateforme pour fournir ses services. Les données de paiement affichées dans l'environnement Sandbox ne constituent pas une transaction financière réelle.</p><h2>Confidentialité</h2><p>Les informations de compte et les numéros transmis pour un ticket sont utilisés pour gérer les services demandés. N'envoyez pas d'informations sensibles dans le chat d'appel.</p><h2>Vos demandes</h2><p>Pour toute question relative à vos données, contactez la Direction Générale à <a href="mailto:luckensansyb@gmail.com">luckensansyb@gmail.com</a>.</p></article>
+      <article class="legal-copy"><h2>Éditeur</h2><p>Bal'Art Connect est une entreprise enregistrée. Numéro d’enregistrement : [À RENSEIGNER]. Siège : MEYOTTE 35, Rue Corlette, Pétion-Ville, Haïti.</p><h2>Enregistrement des appels</h2><p>Les appels peuvent être enregistrés pour le contrôle qualité et la traçabilité du service. Cette finalité doit être portée à la connaissance des participants avant l’échange.</p><h2>Données et appels</h2><p>Les informations nécessaires à l’authentification, aux inscriptions, aux tickets de paiement et à la continuité des appels sont traitées pour fournir les services demandés. Les échanges médicaux et juridiques restent confidentiels et ne doivent pas être utilisés au-delà de leur finalité.</p><h2>Conservation</h2><p>La durée de conservation des données est [À DÉFINIR]. Les données doivent être supprimées ou anonymisées à l’expiration des obligations applicables.</p><h2>Vos droits</h2><p>Vous pouvez demander l’accès, la correction ou la suppression de vos données auprès de la Direction générale depuis la page Contact.</p></article>
     </section>
 
     <section id="view-agent" class="view agent-console" hidden>
@@ -367,8 +477,8 @@
             <span class="stat-value" id="totalCallDuration">00:00</span>
           </div>
           <div class="agent-stat">
-            <span class="stat-label">Solde actuel</span>
-            <span class="stat-value" id="agentBalanceDisplay">0.00 HTG</span>
+            <span class="stat-label">Gains</span>
+            <span class="stat-value" id="agentEarningsStatus">Non disponibles</span>
           </div>
         </div>
 
@@ -381,7 +491,19 @@
           <h3>Historique des appels</h3>
           <div id="callHistoryList" class="call-history-list"></div>
         </div>
-        <button type="button" class="hero-sub-btn" id="checkBalanceBtn" style="width:100%;margin-top:10px;">Vérifier mon solde</button>
+        <section class="withdrawal-panel">
+          <span class="section-kicker">MOBILE MONEY · DEMANDE</span>
+          <h3>Demander un retrait</h3>
+          <p>Les gains ne sont pas enregistrés par le système. Toute demande reste en attente d’un examen manuel; aucun paiement n’est envoyé automatiquement.</p>
+          <form id="withdrawalForm" class="withdrawal-form">
+            <label>Numéro MonCash/NatCash<input id="withdrawalPhone" type="tel" placeholder="+509XXXXXXXX" autocomplete="tel" required /></label>
+            <label>Montant demandé (HTG)<input id="withdrawalAmount" type="text" inputmode="decimal" placeholder="0.000001" pattern="[0-9]+([.][0-9]{1,6})?" required /></label>
+            <label>Fournisseur<select id="withdrawalProvider"><option value="moncash">MonCash</option><option value="natcash">NatCash</option></select></label>
+            <button type="submit" class="btn-call-primary">Soumettre à vérification</button>
+          </form>
+          <p id="withdrawalStatus" class="form-status" aria-live="polite"></p>
+        </section>
+        <div class="agent-queue-heading"><h3>File des appels</h3><span id="agentQueueCount">Chargement…</span></div>
         <div id="agentCallsList" class="agent-calls-list"></div>
       </div>
 
@@ -405,6 +527,8 @@
         <div><strong id="callRoomTitle">Salle d'appel BAL'ART</strong><small id="callRoomTicket">Ticket Sandbox</small></div>
         <span id="callRoomTimer" class="call-room-timer">00:00</span>
       </div>
+      <p class="call-recording-notice">Cet appel peut être enregistré pour la qualité de service.</p>
+      <div class="call-room-meta"><span id="callRoomLanguages">HT → FR</span><span id="callRoomChannel">Audio OPI</span><span id="callRoomCostCenter">OPS · BPO</span><span id="callRoomConnection">Média en attente</span><span id="callLatency">Latence —</span><span id="callBandwidth">Débit —</span></div>
       <div class="call-room-grid">
         <div class="call-video-stage">
           <video id="remoteVideo" autoplay playsinline></video>
@@ -432,15 +556,12 @@
 
   <section class="prefooter-banner" aria-label="Choisir un service Bal'Art Connect">
     <div><span class="section-kicker">UN PROJET EN TÊTE ?</span><h2>Construisons votre dispositif relation client.</h2></div>
-    <label for="quickPathSelect">Par où commencer ?
-      <select id="quickPathSelect">
-        <option value="">Sélectionner un parcours</option>
-        <option value="language">Parler à un agent maintenant</option>
-        <option value="contact">Externaliser mon support client</option>
-        <option value="education">Suivre une formation</option>
-        <option value="contact">Contacter la direction</option>
-      </select>
-    </label>
+    <div class="quick-path-grid" aria-label="Choisir un parcours">
+      <a href="/contact?dept=support" data-navigate="contact" data-dept="support"><strong>J’ai besoin d’un interprète</strong><span>Support &amp; interprétation</span></a>
+      <a href="/contact?dept=support" data-navigate="contact" data-dept="support"><strong>J’externalise mon service client</strong><span>Dispositif BPO</span></a>
+      <a href="/contact?dept=recrutement" data-navigate="contact" data-dept="recrutement"><strong>Je veux me former ou rejoindre l’équipe</strong><span>Académie</span></a>
+      <a href="/contact?dept=direction" data-navigate="contact" data-dept="direction"><strong>Je veux un devis</strong><span>Direction générale</span></a>
+    </div>
   </section>
 
   <footer class="site-footer">
@@ -448,18 +569,19 @@
       <div class="footer-brand">
         <div class="footer-brand-lockup"><span id="footerLogo" class="nav-logo"></span><span>Bal'Art <span class="brand-accent">Connect</span></span></div>
         <p>Téléconsultation et interprétation à la demande. Une connexion humaine, partout en Haïti.</p>
-        <address>MEYOTTE 35, Rue Corlette<br />Pétion-Ville, Haïti<br /><strong>Ouvert 24h/24, 7j/7</strong><br /><a href="tel:+50935321755">+509 3532-1755</a></address>
+        <address id="footerAddress">MEYOTTE 35, Rue Corlette<br />Pétion-Ville, Haïti<br /><strong>Ouvert 24h/24, 7j/7</strong><br /><a href="tel:+50935321755">+509 3532-1755</a></address>
       </div>
-      <div class="footer-column"><h3>Explorer</h3><button type="button" data-navigate="home">Accueil</button><button type="button" data-navigate="language">Agents en Direct</button><button type="button" data-navigate="education">Formations</button></div>
-      <div class="footer-column"><h3>Bal'Art</h3><button type="button" data-navigate="team">Direction</button><button type="button" data-navigate="contact">Contact</button><button type="button" data-navigate="legal">Mentions légales &amp; confidentialité</button></div>
-      <div class="footer-column"><h3>Nous joindre</h3><a href="tel:+50935321755">+509 3532-1755</a><a href="mailto:luckensansyb@gmail.com">Direction générale</a><a href="https://wa.me/50935321755" target="_blank" rel="noopener noreferrer">WhatsApp support</a></div>
+      <div class="footer-column"><h3>Explorer</h3><a href="/balart-one" data-navigate="balart-one">Accueil</a><a href="/balart-one" data-navigate="balart-one">Bal'Art ONE</a><a href="/billing" data-navigate="billing">Forfaits HTG</a><a href="/academy" data-navigate="academy">Academy</a></div>
+      <div class="footer-column"><h3>Plateforme</h3><a href="/status" data-navigate="status">Statut SLA</a><a href="/leadership" data-navigate="team">Direction</a><a href="/contact" data-navigate="contact">Contact</a><a href="/legal" data-navigate="legal">Mentions légales</a></div>
+      <div class="footer-column"><h3>Nous joindre</h3><a id="footerPhone" href="tel:+50935321755">+509 3532-1755</a><a id="footerWhatsApp" href="#" target="_blank" rel="noopener noreferrer">WhatsApp · Support 24/7</a></div>
     </div>
     <div class="footer-legal"><span>© <span id="footerYear"></span> Bal'Art Connect · Pétion-Ville, Haïti</span><button type="button" data-navigate="legal">Confidentialité &amp; mentions légales</button></div>
   </footer>
 
+  <a id="floatingWhatsApp" class="floating-whatsapp" href="#" target="_blank" rel="noopener noreferrer">Discutez avec nous</a>
   <div id="toastContainer" class="toast-container"></div>
 
   <script src="balart_3d_engine.js?v=1"></script>
-  <script src="app.js?v=9"></script>
+  <script src="app.js?v=10"></script>
 </body>
 </html>

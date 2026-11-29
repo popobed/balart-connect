@@ -93,6 +93,7 @@ CREATE TABLE IF NOT EXISTS language_calls (
   level TEXT,
   status TEXT NOT NULL DEFAULT 'pending',
   agent_handle TEXT,
+  ticket_code TEXT,
   created_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
 CREATE TABLE IF NOT EXISTS food_products (
@@ -131,9 +132,16 @@ CREATE TABLE IF NOT EXISTS call_tickets (
   client_phone TEXT NOT NULL,
   operator TEXT NOT NULL,
   amount_htg REAL NOT NULL,
+  amount_micro_htg INTEGER NOT NULL DEFAULT 0,
   total_seconds INTEGER NOT NULL DEFAULT 0,
   remaining_seconds INTEGER NOT NULL DEFAULT 0,
   status TEXT NOT NULL DEFAULT 'pending',
+  payment_mode TEXT NOT NULL DEFAULT 'sandbox',
+  source_language TEXT NOT NULL DEFAULT 'ht',
+  target_language TEXT NOT NULL DEFAULT 'fr',
+  channel TEXT NOT NULL DEFAULT 'audio',
+  department_code TEXT NOT NULL DEFAULT 'OPS',
+  cost_center TEXT NOT NULL DEFAULT 'BPO',
   created_at TEXT NOT NULL DEFAULT (datetime('now')),
   updated_at TEXT NOT NULL DEFAULT (datetime('now')),
   tranzak_transaction_id TEXT,
@@ -152,6 +160,62 @@ CREATE TABLE IF NOT EXISTS audit_events (
   event_json TEXT NOT NULL,
   created_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
+CREATE TABLE IF NOT EXISTS infrastructure_heartbeats (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  checked_at TEXT NOT NULL,
+  node_ok INTEGER NOT NULL,
+  c11_engine_ok INTEGER NOT NULL,
+  c11_latency_us INTEGER,
+  db_ok INTEGER NOT NULL,
+  db_latency_ms REAL,
+  gateway_ready INTEGER NOT NULL,
+  overall_up INTEGER NOT NULL,
+  probe_hash TEXT NOT NULL UNIQUE
+);
+CREATE INDEX IF NOT EXISTS idx_infrastructure_heartbeats_latency
+  ON infrastructure_heartbeats (c11_latency_us);
+CREATE TABLE IF NOT EXISTS infrastructure_sla_state (
+  key TEXT PRIMARY KEY,
+  value TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS gateway_circuit_state (
+  provider TEXT PRIMARY KEY,
+  consecutive_failures INTEGER NOT NULL DEFAULT 0,
+  state TEXT NOT NULL DEFAULT 'READY',
+  updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE TABLE IF NOT EXISTS gateway_reconciliation_queue (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  provider TEXT NOT NULL,
+  ticket_code TEXT NOT NULL,
+  action TEXT NOT NULL,
+  payload_json TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'pending',
+  attempts INTEGER NOT NULL DEFAULT 0,
+  last_error TEXT,
+  created_at TEXT NOT NULL DEFAULT (datetime('now')),
+  updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+  UNIQUE(provider, ticket_code, action)
+);
+CREATE TABLE IF NOT EXISTS agent_withdrawal_requests (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  agent_handle TEXT NOT NULL,
+  phone TEXT NOT NULL,
+  amount_micro_htg INTEGER NOT NULL,
+  provider TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'pending_review',
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE TABLE IF NOT EXISTS contact_messages (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  name TEXT NOT NULL,
+  email TEXT NOT NULL,
+  phone TEXT,
+  department TEXT NOT NULL,
+  message TEXT NOT NULL,
+  ip_address TEXT,
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
 `;
 
 async function initSchema() {
@@ -162,11 +226,40 @@ async function initSchema() {
   } else {
     await new Promise((resolve, reject) => sqliteDb.exec(SCHEMA, err => err ? reject(err) : resolve()));
   }
+  await run(`CREATE TRIGGER IF NOT EXISTS infrastructure_heartbeats_no_update
+    BEFORE UPDATE ON infrastructure_heartbeats
+    BEGIN SELECT RAISE(ABORT, 'infrastructure heartbeats are append-only'); END`);
+  await run(`CREATE TRIGGER IF NOT EXISTS infrastructure_heartbeats_no_delete
+    BEFORE DELETE ON infrastructure_heartbeats
+    BEGIN SELECT RAISE(ABORT, 'infrastructure heartbeats are append-only'); END`);
+  await run(
+    'INSERT OR IGNORE INTO infrastructure_sla_state (key, value) VALUES (?, ?)',
+    ['started_at', new Date().toISOString()]
+  );
+  await run(
+    'INSERT OR IGNORE INTO infrastructure_sla_state (key, value) VALUES (?, ?)',
+    ['failover_recoveries', '0']
+  );
   const columns = await all('PRAGMA table_info(call_tickets)');
   const names = new Set(columns.map(column => column.name));
   if (!names.has('tranzak_transaction_id')) await run('ALTER TABLE call_tickets ADD COLUMN tranzak_transaction_id TEXT');
   if (!names.has('payment_status')) await run("ALTER TABLE call_tickets ADD COLUMN payment_status TEXT NOT NULL DEFAULT 'pending'");
   if (!names.has('paid_at')) await run('ALTER TABLE call_tickets ADD COLUMN paid_at TEXT');
+  if (!names.has('amount_micro_htg')) await run('ALTER TABLE call_tickets ADD COLUMN amount_micro_htg INTEGER NOT NULL DEFAULT 0');
+  if (!names.has('payment_mode')) await run("ALTER TABLE call_tickets ADD COLUMN payment_mode TEXT NOT NULL DEFAULT 'sandbox'");
+  if (!names.has('source_language')) await run("ALTER TABLE call_tickets ADD COLUMN source_language TEXT NOT NULL DEFAULT 'ht'");
+  if (!names.has('target_language')) await run("ALTER TABLE call_tickets ADD COLUMN target_language TEXT NOT NULL DEFAULT 'fr'");
+  if (!names.has('channel')) await run("ALTER TABLE call_tickets ADD COLUMN channel TEXT NOT NULL DEFAULT 'audio'");
+  if (!names.has('department_code')) await run("ALTER TABLE call_tickets ADD COLUMN department_code TEXT NOT NULL DEFAULT 'OPS'");
+  if (!names.has('cost_center')) await run("ALTER TABLE call_tickets ADD COLUMN cost_center TEXT NOT NULL DEFAULT 'BPO'");
+  const languageCallColumns = await all('PRAGMA table_info(language_calls)');
+  if (!languageCallColumns.some(column => column.name === 'ticket_code')) {
+    await run('ALTER TABLE language_calls ADD COLUMN ticket_code TEXT');
+  }
+  await run('UPDATE call_tickets SET amount_micro_htg=CAST(ROUND(amount_htg * 1000000) AS INTEGER) WHERE amount_micro_htg=0 AND amount_htg>0');
+  await run("UPDATE call_tickets SET payment_mode='tranzak_live' WHERE tranzak_transaction_id IS NOT NULL AND payment_mode='sandbox'");
+  await run('CREATE INDEX IF NOT EXISTS idx_call_tickets_mode_status ON call_tickets (payment_mode, status)');
+  await run('CREATE INDEX IF NOT EXISTS idx_call_tickets_phone_balance ON call_tickets (client_phone, remaining_seconds, updated_at)');
 }
 
 async function run(sql, params = []) {
@@ -217,14 +310,27 @@ async function seedDefaultAccounts() {
   }
 }
 
-async function createCallTicket({ ticketCode, clientPhone, operator, amountHtg, totalSeconds = 0 }) {
-  const result = await run(`INSERT INTO call_tickets (ticket_code, client_phone, operator, amount_htg, total_seconds, remaining_seconds, status)
-    VALUES (?, ?, ?, ?, ?, 0, 'pending')`, [ticketCode, clientPhone, operator, amountHtg, totalSeconds]);
+async function createCallTicket({
+  ticketCode, clientPhone, operator, amountHtg, amountMicroHtg,
+  totalSeconds = 0, paymentMode = 'sandbox', sourceLanguage = 'ht',
+  targetLanguage = 'fr', channel = 'audio', departmentCode = 'OPS',
+  costCenter = 'BPO',
+}) {
+  const microAmount = Number.isSafeInteger(amountMicroHtg)
+    ? amountMicroHtg
+    : Math.round(Number(amountHtg) * 1000000);
+  const result = await run(`INSERT INTO call_tickets
+    (ticket_code, client_phone, operator, amount_htg, amount_micro_htg, total_seconds,
+     remaining_seconds, status, payment_mode, source_language, target_language,
+     channel, department_code, cost_center)
+    VALUES (?, ?, ?, ?, ?, ?, 0, 'pending', ?, ?, ?, ?, ?, ?)`,
+  [ticketCode, clientPhone, operator, amountHtg, microAmount, totalSeconds,
+    paymentMode, sourceLanguage, targetLanguage, channel, departmentCode, costCenter]);
   return get('SELECT * FROM call_tickets WHERE ticket_code = ?', [ticketCode]);
 }
-async function getPhoneBalance(clientPhone) {
-  return get(`SELECT * FROM call_tickets WHERE client_phone = ? AND remaining_seconds > 0
-    ORDER BY updated_at DESC, id DESC LIMIT 1`, [clientPhone]);
+async function getPhoneBalance(clientPhone, paymentMode = 'sandbox') {
+  return get(`SELECT * FROM call_tickets WHERE client_phone = ? AND payment_mode = ? AND remaining_seconds > 0
+    ORDER BY updated_at DESC, id DESC LIMIT 1`, [clientPhone, paymentMode]);
 }
 async function decrementCallSeconds(ticketCode, secondsConsumed) {
   const consumed = Math.max(0, Math.min(86400, Math.floor(Number(secondsConsumed) || 0)));

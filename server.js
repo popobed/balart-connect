@@ -22,11 +22,148 @@ const crypto = require('crypto');
 const { initSchema, seedDefaultAccounts, run, get, all } = require('./db');
 const callTickets = require('./db');
 const nativeBridge = require('./bridge/node_bridge');
+const { createSlaMonitor } = require('./services/sla_monitor');
+const siteConfig = require('./site.config');
 
 const PORT = process.env.PORT ? Number(process.env.PORT) : 5000;
 const JWT_SECRET = process.env.JWT_SECRET || 'balart-production-v2-dev-secret';
 const COMMISSION_RATE = 0.20;
 const PAYMENT_MODE = String(process.env.PAYMENT_MODE || '').trim().toLowerCase() === 'tranzak_live' ? 'tranzak_live' : 'sandbox';
+const TRANZAK_LIVE_ENABLED = PAYMENT_MODE === 'tranzak_live' && Boolean(process.env.TRANZAK_API_KEY);
+const ACTIVE_PAYMENT_MODE = TRANZAK_LIVE_ENABLED ? 'tranzak_live' : 'sandbox';
+const gatewayStates = new Map();
+
+class GatewayDeferredError extends Error {
+  constructor(message) {
+    super(message);
+    this.name = 'GatewayDeferredError';
+  }
+}
+
+async function setGatewayState(provider, failures, state) {
+  const gateway = { consecutive_failures: failures, state };
+  gatewayStates.set(provider, gateway);
+  await run(
+    `INSERT INTO gateway_circuit_state (provider, consecutive_failures, state, updated_at)
+     VALUES (?, ?, ?, datetime('now'))
+     ON CONFLICT(provider) DO UPDATE SET consecutive_failures=excluded.consecutive_failures,
+       state=excluded.state, updated_at=datetime('now')`,
+    [provider, failures, state]
+  );
+}
+
+async function queueGatewayReconciliation(provider, ticketCode, action, payload, error) {
+  await run(
+    `INSERT INTO gateway_reconciliation_queue
+      (provider, ticket_code, action, payload_json, status, last_error, updated_at)
+     VALUES (?, ?, ?, ?, 'pending', ?, datetime('now'))
+     ON CONFLICT(provider, ticket_code, action) DO UPDATE SET
+       payload_json=excluded.payload_json, status='pending', last_error=excluded.last_error,
+       updated_at=datetime('now')`,
+    [provider, ticketCode, action, JSON.stringify(payload), String(error || 'Gateway indisponible').slice(0, 500)]
+  );
+}
+
+async function gatewayRequest(provider, ticketCode, action, url, options, payload) {
+  const current = gatewayStates.get(provider) || { consecutive_failures: 0, state: 'READY' };
+  if (current.state === 'DEGRADED_RETRY_QUEUE') {
+    await queueGatewayReconciliation(provider, ticketCode, action, payload, 'Circuit breaker ouvert');
+    throw new GatewayDeferredError('Passerelle indisponible; transaction mise en file de réconciliation.');
+  }
+  let response;
+  try {
+    response = await fetch(url, options);
+  } catch (error) {
+    const failures = current.consecutive_failures + 1;
+    await setGatewayState(provider, failures, failures >= 3 ? 'DEGRADED_RETRY_QUEUE' : 'READY');
+    await queueGatewayReconciliation(provider, ticketCode, action, payload, error.message);
+    throw new GatewayDeferredError('Passerelle indisponible; transaction mise en file de réconciliation.');
+  }
+  if (response.status === 429 || response.status >= 500) {
+    const failures = current.consecutive_failures + 1;
+    await setGatewayState(provider, failures, failures >= 3 ? 'DEGRADED_RETRY_QUEUE' : 'READY');
+    await queueGatewayReconciliation(provider, ticketCode, action, payload, 'HTTP ' + response.status);
+    throw new GatewayDeferredError('Passerelle indisponible; transaction mise en file de réconciliation.');
+  }
+  await setGatewayState(provider, 0, 'READY');
+  await run(
+    `UPDATE gateway_reconciliation_queue SET status='resolved', updated_at=datetime('now')
+     WHERE provider=? AND ticket_code=? AND action=? AND status='pending'`,
+    [provider, ticketCode, action]
+  );
+  return response;
+}
+
+async function isGatewayReady() {
+  for (const gateway of gatewayStates.values()) {
+    if (gateway.state !== 'READY') return false;
+  }
+  return true;
+}
+
+const slaMonitor = createSlaMonitor({
+  database: { get, all, run },
+  bridge: nativeBridge,
+  gatewayReady: isGatewayReady,
+});
+let gatewayRetryTimer = null;
+
+async function reconcileGatewayQueue() {
+  if (!process.env.TRANZAK_API_KEY) return;
+  const pendingGatewayRequests = await all(
+    `SELECT id, provider, ticket_code, action, payload_json
+     FROM gateway_reconciliation_queue WHERE status='pending' ORDER BY id ASC LIMIT 20`
+  );
+  for (const queued of pendingGatewayRequests) {
+    if (queued.action !== 'create') continue;
+    try {
+      const payload = JSON.parse(queued.payload_json);
+      const baseUrl = String(process.env.TRANZAK_BASE_URL || 'https://tranzak.co').replace(/\/$/, '');
+      const headers = { 'X-Api-Key': process.env.TRANZAK_API_KEY, Accept: 'application/json' };
+      const referenceResponse = await fetch(
+        baseUrl + '/api/gateway/v1/payments/reference/' + encodeURIComponent(queued.ticket_code),
+        { headers }
+      );
+      if (referenceResponse.status === 429 || referenceResponse.status >= 500) {
+        throw new Error('HTTP ' + referenceResponse.status + ' pendant la recherche du paiement');
+      }
+      let payment = null;
+      if (referenceResponse.ok) {
+        const existing = await referenceResponse.json();
+        payment = existing.data || null;
+      }
+      if (!payment) {
+        const createResponse = await fetch(baseUrl + '/api/gateway/v1/payments', {
+          method: 'POST',
+          headers: Object.assign({}, headers, { 'Content-Type': 'application/json' }),
+          body: JSON.stringify(payload.request_body),
+        });
+        const created = await createResponse.json().catch(() => ({}));
+        if (!createResponse.ok || !created.success || !created.transaction_id) {
+          throw new Error(created.message || created.error || 'Réconciliation Tranzak refusée');
+        }
+        payment = created;
+      }
+      await run(
+        'UPDATE call_tickets SET tranzak_transaction_id=?, payment_status=? WHERE ticket_code=?',
+        [payment.transaction_id, payment.status || 'processing', queued.ticket_code]
+      );
+      await run(
+        "UPDATE gateway_reconciliation_queue SET status='resolved', attempts=attempts+1, last_error=NULL, updated_at=datetime('now') WHERE id=?",
+        [queued.id]
+      );
+      await setGatewayState(queued.provider, 0, 'READY');
+    } catch (error) {
+      const state = gatewayStates.get(queued.provider) || { consecutive_failures: 3 };
+      await setGatewayState(queued.provider, state.consecutive_failures + 1, 'DEGRADED_RETRY_QUEUE');
+      await run(
+        "UPDATE gateway_reconciliation_queue SET attempts=attempts+1, last_error=?, updated_at=datetime('now') WHERE id=?",
+        [String(error.message).slice(0, 500), queued.id]
+      );
+      console.error('[GATEWAY] Réconciliation différée:', error.message);
+    }
+  }
+}
 
 const app = express();
 app.set('trust proxy', 1);
@@ -42,6 +179,13 @@ function safeText(value, max) {
 }
 function validHaitiPhone(value) {
   return /^\+509[2-4]\d{7}$/.test(String(value || '').replace(/\s+/g, ''));
+}
+function parseMicroHtg(value) {
+  const match = /^(0|[1-9]\d*)(?:\.(\d{1,6}))?$/.exec(String(value || '').trim());
+  if (!match) return null;
+  const micro = BigInt(match[1]) * 1000000n + BigInt((match[2] || '').padEnd(6, '0') || '0');
+  if (micro < 1n || micro > BigInt(Number.MAX_SAFE_INTEGER)) return null;
+  return Number(micro);
 }
 function validAmountAndPlan(minutes, amount) {
   const plans = {10:250,20:450,30:650};
@@ -60,6 +204,10 @@ app.use((req, res, next) => {
   res.set('Pragma', 'no-cache');
   res.set('Expires', '0');
   res.set('Surrogate-Control', 'no-store');
+  res.set('X-Content-Type-Options', 'nosniff');
+  res.set('X-Frame-Options', 'SAMEORIGIN');
+  res.set('Referrer-Policy', 'strict-origin-when-cross-origin');
+  res.set('Permissions-Policy', 'camera=(self), microphone=(self), geolocation=()');
   next();
 });
 
@@ -117,8 +265,17 @@ wss.on('connection', (ws) => {
 
   ws.on('close', () => {
     if (ws.activeTicketCode) {
-      if (activeTicketSessions.get(ws.activeTicketCode) === ws) activeTicketSessions.delete(ws.activeTicketCode);
-      broadcast({ type: 'call:peer_disconnected', ticketCode: ws.activeTicketCode, ts: Date.now() });
+      const room = activeTicketSessions.get(ws.activeTicketCode);
+      if (room) {
+        room.delete(ws);
+        if (room.size === 0) activeTicketSessions.delete(ws.activeTicketCode);
+        else sendCallRoom(ws.activeTicketCode, {
+          type: 'call:peer_disconnected',
+          ticketCode: ws.activeTicketCode,
+          peerRole: ws.callRole,
+          ts: Date.now(),
+        });
+      }
     }
     if (ws.agentHandle) {
       agentStatuses.set(ws.agentHandle, 'available');
@@ -152,10 +309,86 @@ function broadcast(payload, predicate) {
   }
 }
 
+function sendCallRoom(ticketCode, payload, excludedSocket) {
+  const room = activeTicketSessions.get(ticketCode);
+  if (!room) return;
+  const message = JSON.stringify(payload);
+  for (const peer of room) {
+    if (peer !== excludedSocket && peer.readyState === peer.OPEN) peer.send(message);
+  }
+}
+
+async function joinTicketSession(ws, data) {
+  const ticketCode = String(data.ticketCode || '').trim();
+  if (!ticketCode) return ws.send(JSON.stringify({ type: 'call:blocked', message: 'Ticket requis' }));
+  const ticket = await callTickets.get('SELECT * FROM call_tickets WHERE ticket_code=?', [ticketCode]);
+  if (!ticket || !['paid', 'active'].includes(ticket.status) || Number(ticket.remaining_seconds) <= 0) {
+    return ws.send(JSON.stringify({ type: 'call:expired', ticketCode, message: 'Crédit d’appel indisponible', ts: Date.now() }));
+  }
+
+  const requestedHandle = String(data.agentHandle || '').trim();
+  let role = 'client';
+  if (requestedHandle) {
+    let identity;
+    try {
+      identity = jwt.verify(String(data.authToken || ''), JWT_SECRET);
+    } catch (error) {
+      return ws.send(JSON.stringify({ type: 'call:blocked', ticketCode, message: 'Authentification agent requise', ts: Date.now() }));
+    }
+    if (!identity || identity.handle !== requestedHandle
+        || !['teacher', 'superadmin'].includes(identity.role)) {
+      return ws.send(JSON.stringify({ type: 'call:blocked', ticketCode, message: 'Accès agent refusé', ts: Date.now() }));
+    }
+    const assignment = await get(
+      "SELECT id FROM language_calls WHERE ticket_code=? AND agent_handle=? AND status='in_call'",
+      [ticketCode, requestedHandle],
+    );
+    if (!assignment) {
+      return ws.send(JSON.stringify({ type: 'call:blocked', ticketCode, message: 'Cet appel ne vous est pas attribué', ts: Date.now() }));
+    }
+    role = 'agent';
+  }
+
+  let room = activeTicketSessions.get(ticketCode);
+  if (!room) {
+    room = new Set();
+    activeTicketSessions.set(ticketCode, room);
+  }
+  if (room.size >= 2 || Array.from(room).some((peer) => peer.callRole === role && peer !== ws)) {
+    return ws.send(JSON.stringify({ type: 'call:blocked', ticketCode, message: 'Cette session est déjà connectée', ts: Date.now() }));
+  }
+
+  ws.activeTicketCode = ticketCode;
+  ws.callRole = role;
+  ws.remainingSeconds = Number(ticket.remaining_seconds);
+  if (role === 'agent') {
+    ws.agentHandle = requestedHandle;
+    agentStatuses.set(requestedHandle, 'in_call');
+    broadcast({ type: 'agent:status', agentHandle: requestedHandle, status: 'in_call', ts: Date.now() });
+  }
+  const existingPeers = Array.from(room);
+  room.add(ws);
+  ws.send(JSON.stringify({
+    type: 'call:joined',
+    ticketCode,
+    role,
+    peerCount: existingPeers.length,
+    remainingSeconds: Number(ticket.remaining_seconds),
+    ts: Date.now(),
+  }));
+  existingPeers.forEach((peer) => {
+    if (peer.readyState === peer.OPEN) {
+      peer.send(JSON.stringify({ type: 'call:peer_joined', ticketCode, peerRole: role, ts: Date.now() }));
+      if (role === 'agent') {
+        peer.send(JSON.stringify({ type: 'call:accept', ticketCode, ts: Date.now() }));
+      }
+    }
+  });
+}
+
 function handleWsMessage(ws, data) {
   switch (data.type) {
     case 'chat:message': {
-      // Chat temps réel style Twitch pour l'Espace Stream Prof.
       const payload = {
         type: 'chat:message',
         courseId: data.courseId || null,
@@ -164,7 +397,14 @@ function handleWsMessage(ws, data) {
         ticketCode: data.ticketCode || null,
         ts: Date.now(),
       };
-      broadcast(payload);
+      if (data.ticketCode) {
+        if (ws.activeTicketCode !== String(data.ticketCode) || ws.callRole !== 'client' && ws.callRole !== 'agent') {
+          return ws.send(JSON.stringify({ type: 'error', message: 'Session d’appel non autorisée' }));
+        }
+        sendCallRoom(String(data.ticketCode), payload, ws);
+      } else {
+        broadcast(payload);
+      }
       break;
     }
     case 'language:call_request': {
@@ -192,19 +432,33 @@ function handleWsMessage(ws, data) {
     case 'webrtc:answer':
     case 'webrtc:ice':
     case 'call:hangup': {
-      if (data.ticketCode) {
-        ws.activeTicketCode = String(data.ticketCode);
-        if (Number.isFinite(Number(data.remainingSeconds))) ws.remainingSeconds = Math.max(0, Math.floor(Number(data.remainingSeconds)));
-        if (data.type === 'call:hangup' && activeTicketSessions.get(data.ticketCode) === ws) activeTicketSessions.delete(data.ticketCode);
+      const ticketCode = String(data.ticketCode || '');
+      if (!ticketCode || ws.activeTicketCode !== ticketCode
+          || !activeTicketSessions.get(ticketCode) || !activeTicketSessions.get(ticketCode).has(ws)) {
+        return ws.send(JSON.stringify({ type: 'error', message: 'Session d’appel non autorisée' }));
       }
-      broadcast({ ...data, ts: Date.now() }, (peer) => peer !== ws);
+      if (data.type === 'call:hangup') {
+        sendCallRoom(ticketCode, { type: 'call:hangup', ticketCode, ts: Date.now() }, ws);
+        const room = activeTicketSessions.get(ticketCode);
+        for (const peer of room || []) {
+          if (peer.agentHandle) {
+            agentStatuses.set(peer.agentHandle, 'available');
+            broadcast({ type: 'agent:status', agentHandle: peer.agentHandle, status: 'available', ts: Date.now() });
+          }
+          peer.activeTicketCode = null;
+          peer.callRole = null;
+        }
+        activeTicketSessions.delete(ticketCode);
+      } else {
+        sendCallRoom(ticketCode, { ...data, ts: Date.now() }, ws);
+      }
       break;
     }
     case 'call:seconds': {
-      if (data.ticketCode) {
-        ws.activeTicketCode = String(data.ticketCode);
+      const ticketCode = String(data.ticketCode || '');
+      if (ticketCode && ws.activeTicketCode === ticketCode && ws.callRole === 'client'
+          && activeTicketSessions.get(ticketCode) && activeTicketSessions.get(ticketCode).has(ws)) {
         ws.remainingSeconds = Math.max(0, Math.floor(Number(data.remainingSeconds) || 0));
-        const ticketCode = ws.activeTicketCode;
         const remainingSeconds = ws.remainingSeconds;
         const tick = (ws.callTickQueue || Promise.resolve())
           .then(() => callTickets.saveRemainingSeconds(ticketCode, remainingSeconds))
@@ -214,7 +468,7 @@ function handleWsMessage(ws, data) {
             remaining_seconds: remainingSeconds,
             timestamp: new Date().toISOString(),
           }))
-          .then(() => broadcast({ type: 'call:seconds', ticketCode, remainingSeconds, ts: Date.now() }, (peer) => peer !== ws))
+          .then(() => sendCallRoom(ticketCode, { type: 'call:seconds', ticketCode, remainingSeconds, ts: Date.now() }, ws))
           .catch((error) => {
             console.error('[AUDIT] Échec de journalisation du tick d’appel:', error);
             if (ws.readyState === ws.OPEN) ws.send(JSON.stringify({ type: 'error', message: 'Échec de sauvegarde du tick d’appel' }));
@@ -224,29 +478,19 @@ function handleWsMessage(ws, data) {
       break;
     }
     case 'call:resync': {
-      if (data.ticketCode) {
-        ws.activeTicketCode = String(data.ticketCode);
+      const ticketCode = String(data.ticketCode || '');
+      if (ticketCode && ws.activeTicketCode === ticketCode && activeTicketSessions.get(ticketCode)
+          && activeTicketSessions.get(ticketCode).has(ws)) {
         ws.remainingSeconds = Math.max(0, Math.floor(Number(data.remainingSeconds) || 0));
-        broadcast({ type: 'call:seconds', ticketCode: data.ticketCode, remainingSeconds: ws.remainingSeconds, ts: Date.now() }, (peer) => peer !== ws);
+        sendCallRoom(ticketCode, { type: 'call:seconds', ticketCode, remainingSeconds: ws.remainingSeconds, ts: Date.now() }, ws);
       }
       break;
     }
     case 'call:accept': {
-      const ticketCode = String(data.ticketCode || '').trim();
-      if (ticketCode) {
-        callTickets.get('SELECT * FROM call_tickets WHERE ticket_code=?', [ticketCode]).then((ticket) => {
-          if (ticket && (Number(ticket.remaining_seconds) <= 0 || ticket.status === 'completed' || ticket.status === 'cancelled')) {
-            ws.send(JSON.stringify({ type: 'call:expired', ticketCode, message: 'Crédit épuisé', ts: Date.now() }));
-            return;
-          }
-          const existing = activeTicketSessions.get(ticketCode);
-          if (existing && existing !== ws) { ws.send(JSON.stringify({ type: 'call:blocked', ticketCode, message: 'Ce ticket est déjà consommé par une autre session', ts: Date.now() })); return; }
-          activeTicketSessions.set(ticketCode, ws); ws.activeTicketCode = ticketCode;
-          if (Number.isFinite(Number(data.remainingSeconds))) ws.remainingSeconds = Math.max(0, Math.floor(Number(data.remainingSeconds)));
-          if (data.agentHandle) { ws.agentHandle = data.agentHandle; agentStatuses.set(data.agentHandle, 'in_call'); broadcast({ type: 'agent:status', agentHandle: data.agentHandle, status: 'in_call', ts: Date.now() }); }
-          broadcast({ ...data, ts: Date.now() }, (peer) => peer !== ws);
-        }).catch(() => ws.send(JSON.stringify({ type: 'call:blocked', ticketCode, message: 'Ticket impossible à vérifier', ts: Date.now() })));
-      }
+      joinTicketSession(ws, data).catch((error) => {
+        console.error('[CALL] Échec de connexion à la salle:', error);
+        if (ws.readyState === ws.OPEN) ws.send(JSON.stringify({ type: 'call:blocked', ticketCode: data.ticketCode || null, message: 'Impossible de rejoindre la salle', ts: Date.now() }));
+      });
       break;
     }
     default:
@@ -356,8 +600,99 @@ app.delete('/api/users/:handle', requireRole('superadmin'), async (req, res) => 
 // ===========================================================================
 // API — SANTÉ / SYSTÈME
 // ===========================================================================
+app.get('/api/public/config', (req, res) => {
+  res.json({
+    company: siteConfig.company,
+    legal: siteConfig.legal,
+    departments: siteConfig.departments,
+    team: siteConfig.team,
+    plans: siteConfig.plans,
+    services: siteConfig.services,
+  });
+});
+
+const contactRateMap = new Map();
+app.post('/api/contact', async (req, res) => {
+  const body = req.body || {};
+  const name = String(body.name || '').trim();
+  const email = String(body.email || '').trim();
+  const phone = String(body.phone || '').trim();
+  const department = String(body.department || '').trim();
+  const message = String(body.message || '').trim();
+  const website = String(body.website || '').trim();
+  const ip = String(req.ip || req.socket.remoteAddress || 'unknown');
+
+  if (website) return res.status(400).json({ error: 'Requête invalide.' });
+  if (name.length < 2 || name.length > 100) return res.status(400).json({ error: 'Le nom doit contenir entre 2 et 100 caractères.' });
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || email.length > 180) return res.status(400).json({ error: 'Adresse e-mail invalide.' });
+  if (!Object.prototype.hasOwnProperty.call(siteConfig.departments, department)) return res.status(400).json({ error: 'Département invalide.' });
+  if (message.length < 10 || message.length > 5000) return res.status(400).json({ error: 'Le message doit contenir entre 10 et 5000 caractères.' });
+  if (phone && (phone.length > 30 || /[^\d+\s().-]/.test(phone))) return res.status(400).json({ error: 'Numéro de téléphone invalide.' });
+
+  const now = Date.now();
+  const recent = contactRateMap.get(ip) || [];
+  const fresh = recent.filter(timestamp => now - timestamp < 10 * 60 * 1000);
+  if (fresh.length >= 5) return res.status(429).json({ error: 'Trop de messages envoyés récemment. Réessayez dans quelques minutes.' });
+  fresh.push(now);
+  contactRateMap.set(ip, fresh);
+
+  try {
+    const result = await run(
+      'INSERT INTO contact_messages (name, email, phone, department, message, ip_address) VALUES (?, ?, ?, ?, ?, ?)',
+      [name, email, phone || null, department, message, ip]
+    );
+
+    const smtpConfigured = process.env.SMTP_HOST && process.env.SMTP_USER && process.env.SMTP_PASS;
+    if (smtpConfigured) {
+      try {
+        const nodemailer = require('nodemailer');
+        const transporter = nodemailer.createTransport({
+          host: process.env.SMTP_HOST,
+          port: Number(process.env.SMTP_PORT || 587),
+          secure: String(process.env.SMTP_SECURE || 'false') === 'true',
+          auth: { user: process.env.SMTP_USER, pass: process.env.SMTP_PASS },
+        });
+        await transporter.sendMail({
+          from: process.env.SMTP_FROM || process.env.SMTP_USER,
+          to: siteConfig.departments[department].email,
+          replyTo: email,
+          subject: `[Bal'Art Connect] Nouveau message - ${siteConfig.departments[department].name}`,
+          text: `Nom: ${name}\nE-mail: ${email}\nTéléphone: ${phone || 'Non renseigné'}\nDépartement: ${siteConfig.departments[department].name}\n\n${message}`,
+        });
+      } catch (smtpError) {
+        console.error('[CONTACT] SMTP indisponible; message conservé en base:', smtpError.message);
+      }
+    }
+
+    res.status(201).json({ success: true, id: result.id, message: 'Votre message a été envoyé avec succès.' });
+  } catch (error) {
+    console.error('[CONTACT] Enregistrement impossible:', error.message);
+    res.status(500).json({ error: 'Impossible d’enregistrer votre message pour le moment.' });
+  }
+});
+
 app.get('/api/health', (req, res) => {
   res.json({ status: 'ok', service: 'balart-production-v2', port: PORT, ts: Date.now() });
+});
+
+app.get('/api/public/sla', async (req, res) => {
+  try {
+    const metrics = await slaMonitor.getPublicSla();
+    res.status(metrics.status === 'OPERATIONAL' ? 200 : 503).json(metrics);
+  } catch (error) {
+    console.error('[SLA] Impossible de calculer les métriques publiques:', error.message);
+    res.status(503).json({ status: 'DEGRADED', error: 'Métriques SLA indisponibles' });
+  }
+});
+
+app.get('/api/public/sla/verify', async (req, res) => {
+  try {
+    const verification = await slaMonitor.verifyProbeChain();
+    res.status(verification.valid ? 200 : 409).json(verification);
+  } catch (error) {
+    console.error('[SLA] Vérification de la chaîne impossible:', error.message);
+    res.status(500).json({ valid: false, error: 'Vérification de la chaîne impossible' });
+  }
 });
 
 app.get('/api/audit/merkle-root', async (req, res) => {
@@ -453,10 +788,54 @@ app.post('/api/language/calls', async (req, res) => {
 
 app.get('/api/language/calls', async (req, res) => {
   try {
-    const rows = await all('SELECT * FROM language_calls ORDER BY id DESC');
+    if (!req.user || !['teacher', 'superadmin'].includes(req.user.role)) {
+      return res.status(403).json({ error: 'Accès agent requis' });
+    }
+    const rows = await all(
+      "SELECT id, user_handle, target_language, level, status, agent_handle, ticket_code, created_at FROM language_calls WHERE status IN ('pending','in_call') ORDER BY id ASC LIMIT 100",
+    );
     res.json(rows);
   } catch (err) {
     res.status(500).json({ error: err.message });
+  }
+});
+
+app.post('/api/language/calls/:id/accept', requireRole('teacher'), async (req, res) => {
+  try {
+    const call = await get('SELECT * FROM language_calls WHERE id=?', [req.params.id]);
+    if (!call) return res.status(404).json({ error: 'Appel introuvable' });
+    if (call.status !== 'pending') return res.status(409).json({ error: 'Cet appel n’est plus disponible' });
+    if (!call.ticket_code) return res.status(409).json({ error: 'Cet appel ne possède pas de ticket facturable' });
+    const ticket = await callTickets.get('SELECT * FROM call_tickets WHERE ticket_code=?', [call.ticket_code]);
+    if (!ticket || !['paid', 'active'].includes(ticket.status) || Number(ticket.remaining_seconds) <= 0) {
+      return res.status(409).json({ error: 'Le crédit d’appel est indisponible' });
+    }
+    const claimed = await run(
+      "UPDATE language_calls SET status='in_call', agent_handle=? WHERE id=? AND status='pending'",
+      [req.user.handle, call.id],
+    );
+    if (!claimed.changes) return res.status(409).json({ error: 'Cet appel vient d’être pris par un autre agent' });
+    const updatedCall = await get('SELECT * FROM language_calls WHERE id=?', [call.id]);
+    broadcast({
+      type: 'agent:call_assigned',
+      callId: Number(call.id),
+      ticketCode: ticket.ticket_code,
+      agentHandle: req.user.handle,
+      ts: Date.now(),
+    });
+    res.json({
+      call: updatedCall,
+      ticket_code: ticket.ticket_code,
+      remaining_seconds: Number(ticket.remaining_seconds),
+      channel: ticket.channel,
+      source_language: ticket.source_language,
+      target_language: ticket.target_language,
+      department_code: ticket.department_code,
+      cost_center: ticket.cost_center,
+    });
+  } catch (error) {
+    console.error('[CALL] Échec de prise d’appel:', error);
+    res.status(500).json({ error: 'Impossible de prendre cet appel' });
   }
 });
 
@@ -592,9 +971,31 @@ app.get(/^(?!\/api|\/ws).*/, (req, res) => {
 // ===========================================================================
 async function start() {
   await initSchema();
-  await nativeBridge.initialize({ all, run });
+  gatewayStates.clear();
+  const persistedGatewayStates = await all(
+    'SELECT provider, consecutive_failures, state FROM gateway_circuit_state'
+  );
+  persistedGatewayStates.forEach((gateway) => {
+    gatewayStates.set(gateway.provider, {
+      consecutive_failures: Number(gateway.consecutive_failures) || 0,
+      state: gateway.state,
+    });
+  });
+  await nativeBridge.initialize({
+    all,
+    run,
+    onFailover: (details) => slaMonitor.notifyFailover(details),
+  });
+  await slaMonitor.start({ enabled: process.env.NODE_ENV !== 'test' });
   await seedDefaultAccounts();
   await new Promise((resolve) => server.listen(PORT, resolve));
+  if (process.env.NODE_ENV !== 'test') {
+    gatewayRetryTimer = setInterval(() => {
+      reconcileGatewayQueue().catch(error => console.error('[GATEWAY] File de réconciliation indisponible:', error.message));
+    }, 30000);
+    if (typeof gatewayRetryTimer.unref === 'function') gatewayRetryTimer.unref();
+    reconcileGatewayQueue().catch(error => console.error('[GATEWAY] File de réconciliation indisponible:', error.message));
+  }
   console.log(`[BAL'ART Production V2] Serveur actif sur http://localhost:${PORT} (WS: ws://localhost:${PORT}/ws)`);
   return server;
 }
@@ -605,6 +1006,9 @@ async function start() {
  * server.close() résolve sans rester bloqué en attente de connexions ouvertes.
  */
 function stop() {
+  slaMonitor.stop();
+  if (gatewayRetryTimer) clearInterval(gatewayRetryTimer);
+  gatewayRetryTimer = null;
   const pendingTicks = Array.from(clients)
     .map((ws) => ws.callTickQueue)
     .filter(Boolean);
@@ -639,10 +1043,25 @@ app.post('/api/payment/init', async (req, res) => {
     const paymentOperator = String((req.body || {}).operator || '').toLowerCase();
     const requestedMinutes = Math.floor(Number((req.body || {}).minutes));
     const requestedAmount = Number((req.body || {}).amount_htg);
+    const sourceLanguage = String((req.body || {}).source_language || 'ht').toLowerCase();
+    const targetLanguage = String((req.body || {}).target_language || 'fr').toLowerCase();
+    const channel = String((req.body || {}).channel || 'audio').toLowerCase();
+    const departmentCode = String((req.body || {}).department_code || 'OPS').trim().toUpperCase();
+    const costCenter = String((req.body || {}).cost_center || 'BPO').trim().toUpperCase();
     const plans = { 10: 250, 20: 450, 30: 650 };
     if (!validHaitiPhone(normalizedPhone)) return res.status(400).json({ error: 'Téléphone Haïti invalide (+509...)' });
     if (!['moncash', 'natcash'].includes(paymentOperator)) {
       return res.status(400).json({ error: 'operator (moncash/natcash) requis' });
+    }
+    const supportedLanguages = ['ht', 'fr', 'en', 'es'];
+    if (!supportedLanguages.includes(sourceLanguage) || !supportedLanguages.includes(targetLanguage)
+        || sourceLanguage === targetLanguage) {
+      return res.status(400).json({ error: 'Paire de langues invalide' });
+    }
+    if (!['audio', 'video'].includes(channel)) return res.status(400).json({ error: 'Canal audio/video invalide' });
+    if (!/^[A-Z0-9][A-Z0-9-]{1,14}$/.test(departmentCode)
+        || !/^[A-Z0-9][A-Z0-9-]{1,14}$/.test(costCenter)) {
+      return res.status(400).json({ error: 'Code département ou centre de coûts invalide' });
     }
     if (!Object.prototype.hasOwnProperty.call(plans, requestedMinutes)) {
       return res.status(400).json({ error: 'Forfait invalide' });
@@ -653,29 +1072,47 @@ app.post('/api/payment/init', async (req, res) => {
     }
 
     const fixedPlan = await nativeBridge.validatePlan(requestedMinutes, requestedAmount);
-    if (fixedPlan.amount_minor !== requestedAmount * 100 || fixedPlan.seconds !== requestedMinutes * 60) {
+    const expectedMicroHtg = requestedAmount * 1000000;
+    if (fixedPlan.amount_minor !== requestedAmount * 100
+        || fixedPlan.amount_micro_htg !== expectedMicroHtg
+        || fixedPlan.seconds !== requestedMinutes * 60) {
       return res.status(503).json({ error: 'Validation du forfait indisponible' });
     }
 
     const paidMinutes = requestedMinutes;
     const ticketCode = 'BA-' + crypto.randomBytes(12).toString('hex').toUpperCase();
+    const liveTranzak = TRANZAK_LIVE_ENABLED;
     const ticket = await callTickets.createCallTicket({
       ticketCode,
       clientPhone: normalizedPhone,
       operator: paymentOperator,
       amountHtg: amount,
+      amountMicroHtg: fixedPlan.amount_micro_htg,
       totalSeconds: fixedPlan.seconds,
+      paymentMode: liveTranzak ? 'tranzak_live' : 'sandbox',
+      sourceLanguage,
+      targetLanguage,
+      channel,
+      departmentCode,
+      costCenter,
     });
     await nativeBridge.append({
       type: 'payment.initiated',
       ticket_code: ticketCode,
       operator: paymentOperator,
       amount_htg: amount,
+      amount_micro_htg: fixedPlan.amount_micro_htg,
       minutes: paidMinutes,
+      payment_mode: liveTranzak ? 'tranzak_live' : 'sandbox',
+      source_language: sourceLanguage,
+      target_language: targetLanguage,
+      channel,
+      department_code: departmentCode,
+      cost_center: costCenter,
       timestamp: new Date().toISOString(),
     });
 
-    const tranzakKey = PAYMENT_MODE === 'tranzak_live' ? process.env.TRANZAK_API_KEY : '';
+    const tranzakKey = liveTranzak ? process.env.TRANZAK_API_KEY : '';
     const publicUrl = publicBaseUrl(req);
     const returnUrl = publicUrl + '/api/payment/return';
     if (tranzakKey) {
@@ -690,26 +1127,47 @@ app.post('/api/payment/init', async (req, res) => {
           const existingPayment = existingJson.data;
           if (existingPayment && existingPayment.status !== 'completed' && existingPayment.status !== 'failed') {
             await run('UPDATE call_tickets SET tranzak_transaction_id=?, payment_status=? WHERE ticket_code=?', [existingPayment.transaction_id, existingPayment.status, ticketCode]);
-            return res.status(201).json({ ticket_code: ticket.ticket_code, status: 'pending', mode: 'tranzak', operator: paymentOperator, amount_htg: amount, minutes: paidMinutes, payment_url: existingJson.payment_url || null, return_url: returnUrl, sandbox_confirmation: null, tranzak_transaction_id: existingPayment.transaction_id });
+            return res.status(201).json({ ticket_code: ticket.ticket_code, status: 'pending', mode: 'tranzak', payment_mode: 'tranzak_live', operator: paymentOperator, amount_htg: amount, amount_micro_htg: fixedPlan.amount_micro_htg, minutes: paidMinutes, payment_url: existingJson.payment_url || null, return_url: returnUrl, sandbox_confirmation: null, tranzak_transaction_id: existingPayment.transaction_id });
           }
         }
       } catch (e) {}
 
-      const createResponse = await fetch(baseUrl + '/api/gateway/v1/payments', {
-        method: 'POST',
-        headers: { 'X-Api-Key': tranzakKey, 'Content-Type': 'application/json', 'Accept': 'application/json' },
-        body: JSON.stringify({
-          amount,
-          currency: 'HTG',
-          payment_method: paymentOperator,
-          customer_name: 'Client BAL\'ART',
-          customer_phone: normalizedPhone,
-          reference: ticketCode,
-          description: 'Forfait BAL\'ART ' + paidMinutes + ' minutes',
-          metadata: { ticket_code: ticketCode, phone: normalizedPhone, minutes: paidMinutes },
-          return_url: returnUrl,
-        }),
-      });
+      const requestBody = {
+        amount,
+        currency: 'HTG',
+        payment_method: paymentOperator,
+        customer_name: 'Client BAL\'ART',
+        customer_phone: normalizedPhone,
+        reference: ticketCode,
+        description: 'Forfait BAL\'ART ' + paidMinutes + ' minutes',
+        metadata: { ticket_code: ticketCode, phone: normalizedPhone, minutes: paidMinutes },
+        return_url: returnUrl,
+      };
+      let createResponse;
+      try {
+        createResponse = await gatewayRequest(
+          paymentOperator,
+          ticketCode,
+          'create',
+          baseUrl + '/api/gateway/v1/payments',
+          {
+            method: 'POST',
+            headers: { 'X-Api-Key': tranzakKey, 'Content-Type': 'application/json', 'Accept': 'application/json' },
+            body: JSON.stringify(requestBody),
+          },
+          { request_body: requestBody }
+        );
+      } catch (error) {
+        if (error instanceof GatewayDeferredError) {
+          return res.status(202).json({
+            ticket_code: ticketCode,
+            status: 'reconciliation_queued',
+            payment_mode: 'tranzak_live',
+            operator: paymentOperator,
+          });
+        }
+        throw error;
+      }
       const createJson = await createResponse.json().catch(() => ({}));
       if (!createResponse.ok || !createJson.success || !createJson.transaction_id || !createJson.payment_url) {
         const message = createJson.message || createJson.error || 'Création Tranzak refusée';
@@ -720,8 +1178,10 @@ app.post('/api/payment/init', async (req, res) => {
         ticket_code: ticket.ticket_code,
         status: 'pending',
         mode: 'tranzak',
+        payment_mode: 'tranzak_live',
         operator: paymentOperator,
         amount_htg: amount,
+        amount_micro_htg: fixedPlan.amount_micro_htg,
         minutes: paidMinutes,
         payment_url: createJson.payment_url,
         return_url: returnUrl,
@@ -739,8 +1199,10 @@ app.post('/api/payment/init', async (req, res) => {
       ticket_code: ticket.ticket_code,
       status: 'pending',
       mode: 'sandbox',
+      payment_mode: 'sandbox',
       operator: paymentOperator,
       amount_htg: amount,
+      amount_micro_htg: fixedPlan.amount_micro_htg,
       minutes: paidMinutes,
       payment_url: confirmationUrl,
       return_url: returnUrl,
@@ -797,11 +1259,19 @@ app.post('/api/payment/confirm', async (req, res) => {
         [ticketCode]
       );
       const callResult = await callTickets.run(
-        `INSERT INTO language_calls (user_handle, target_language, level, status) VALUES (?, 'fr', ?, 'pending')`,
-        ['guest_' + String(ticket.client_phone).slice(-8), `${ticket.operator} · ${Math.floor(ticket.total_seconds / 60)} min`]
+        `INSERT INTO language_calls (user_handle, target_language, level, status, ticket_code)
+         VALUES (?, ?, ?, 'pending', ?)`,
+        ['guest_' + String(ticket.client_phone).slice(-8), ticket.target_language,
+          `${ticket.channel} · ${Math.floor(ticket.total_seconds / 60)} min`, ticketCode]
       );
       callId = callResult.id;
-      broadcast({ type: 'language:call_incoming', callId, ticketCode, userHandle: 'guest_' + String(ticket.client_phone).slice(-8), ts: Date.now() });
+      broadcast({
+        type: 'language:call_incoming', callId, ticketCode,
+        userHandle: 'guest_' + String(ticket.client_phone).slice(-8),
+        sourceLanguage: ticket.source_language, targetLanguage: ticket.target_language,
+        channel: ticket.channel, departmentCode: ticket.department_code,
+        costCenter: ticket.cost_center, ts: Date.now(),
+      });
       broadcast({ type: 'agent:ring', ticketCode, ts: Date.now() });
     }
 
@@ -866,14 +1336,23 @@ app.post('/api/payment/webhook', async (req, res) => {
         timestamp: new Date().toISOString(),
       });
       await run(
-        `UPDATE call_tickets SET status='paid', remaining_seconds=total_seconds, tranzak_transaction_id=?, payment_status='completed', paid_at=datetime('now'), updated_at=datetime('now') WHERE ticket_code=?`,
+        `UPDATE call_tickets SET status='paid', remaining_seconds=total_seconds, tranzak_transaction_id=?,
+         payment_status='completed', payment_mode='tranzak_live', paid_at=datetime('now'), updated_at=datetime('now')
+         WHERE ticket_code=?`,
         [transactionId, ticketCode]
       );
       const callResult = await run(
-        `INSERT INTO language_calls (user_handle, target_language, level, status) VALUES (?, 'fr', ?, 'pending')`,
-        ['guest_' + String(ticket.client_phone).slice(-8), `${ticket.operator} · ${Math.floor(ticket.total_seconds / 60)} min`]
+        `INSERT INTO language_calls (user_handle, target_language, level, status, ticket_code)
+         VALUES (?, ?, ?, 'pending', ?)`,
+        ['guest_' + String(ticket.client_phone).slice(-8), ticket.target_language,
+          `${ticket.channel} · ${Math.floor(ticket.total_seconds / 60)} min`, ticketCode]
       );
-      broadcast({ type: 'language:call_incoming', callId: callResult.id, ticketCode, ts: Date.now() });
+      broadcast({
+        type: 'language:call_incoming', callId: callResult.id, ticketCode,
+        sourceLanguage: ticket.source_language, targetLanguage: ticket.target_language,
+        channel: ticket.channel, departmentCode: ticket.department_code,
+        costCenter: ticket.cost_center, ts: Date.now(),
+      });
       broadcast({ type: 'agent:ring', ticketCode, ts: Date.now() });
     }
     return res.status(200).json({ received: true, confirmed: true, ticket_code: ticketCode });
@@ -888,6 +1367,9 @@ app.post('/api/payment/init-return', async (req, res) => {
     if (!ticketCode) return res.status(400).json({ error: 'ticket_code requis' });
     const ticket = await callTickets.get('SELECT * FROM call_tickets WHERE ticket_code=?', [ticketCode]);
     if (!ticket) return res.status(404).json({ error: 'Ticket introuvable' });
+    if (['paid', 'active', 'completed'].includes(ticket.status)) {
+      return res.json({ confirmed: true, ticket });
+    }
     if (!ticket.tranzak_transaction_id || !process.env.TRANZAK_API_KEY) {
       return res.status(202).json({ confirmed: false, ticket });
     }
@@ -908,8 +1390,12 @@ app.post('/api/payment/init-return', async (req, res) => {
         amount_htg: Number(ticket.amount_htg),
         timestamp: new Date().toISOString(),
       });
-      await run("UPDATE call_tickets SET status='paid', remaining_seconds=total_seconds, payment_status='completed', paid_at=datetime('now'), updated_at=datetime('now') WHERE ticket_code=?", [ticketCode]);
-      await run("INSERT INTO language_calls (user_handle, target_language, level, status) VALUES (?, 'fr', ?, 'pending')", ['guest_' + String(ticket.client_phone).slice(-8), `${ticket.operator} · ${Math.floor(ticket.total_seconds / 60)} min`]);
+      await run("UPDATE call_tickets SET status='paid', remaining_seconds=total_seconds, payment_mode='tranzak_live', payment_status='completed', paid_at=datetime('now'), updated_at=datetime('now') WHERE ticket_code=?", [ticketCode]);
+      await run(
+        "INSERT INTO language_calls (user_handle, target_language, level, status, ticket_code) VALUES (?, ?, ?, 'pending', ?)",
+        ['guest_' + String(ticket.client_phone).slice(-8), ticket.target_language,
+          `${ticket.channel} · ${Math.floor(ticket.total_seconds / 60)} min`, ticketCode]
+      );
     }
     const confirmed = await callTickets.get('SELECT * FROM call_tickets WHERE ticket_code=?', [ticketCode]);
     return res.json({ confirmed: true, ticket: confirmed });
@@ -924,9 +1410,16 @@ app.post('/api/payment/init-return', async (req, res) => {
 app.get('/api/tickets/balance/:phone', async (req, res) => {
   try {
     const phone = String(req.params.phone || '').replace(/\s+/g, '');
-    if (!phone) return res.status(400).json({ error: 'phone requis' });
-    const ticket = await callTickets.getPhoneBalance(phone);
-    if (!ticket) return res.json({ remaining_seconds: 0, remaining_minutes: 0, ticket_code: null });
+    if (!validHaitiPhone(phone)) return res.status(400).json({ error: 'Téléphone Haïti invalide (+509...)' });
+    const ticket = await callTickets.getPhoneBalance(phone, ACTIVE_PAYMENT_MODE);
+    if (!ticket) {
+      return res.json({
+        remaining_seconds: 0,
+        remaining_minutes: 0,
+        ticket_code: null,
+        payment_mode: ACTIVE_PAYMENT_MODE,
+      });
+    }
     const remainingSeconds = Math.max(0, Number(ticket.remaining_seconds) || 0);
     res.json({
       ticket_code: ticket.ticket_code,
@@ -934,39 +1427,163 @@ app.get('/api/tickets/balance/:phone', async (req, res) => {
       remaining_minutes: Math.ceil(remainingSeconds / 60),
       status: ticket.status,
       amount_htg: ticket.amount_htg,
+      amount_micro_htg: Number(ticket.amount_micro_htg),
+      payment_mode: ticket.payment_mode,
+      source_language: ticket.source_language,
+      target_language: ticket.target_language,
+      channel: ticket.channel,
+      department_code: ticket.department_code,
+      cost_center: ticket.cost_center,
     });
   } catch (err) {
     res.status(500).json({ error: 'Solde indisponible' });
   }
 });
 
+app.get('/api/tickets/:ticketCode/receipt', async (req, res) => {
+  try {
+    const phone = String(req.query.phone || '').replace(/\s+/g, '');
+    if (!validHaitiPhone(phone)) return res.status(400).json({ error: 'Téléphone Haïti invalide (+509...)' });
+    const ticket = await callTickets.get('SELECT * FROM call_tickets WHERE ticket_code=?', [req.params.ticketCode]);
+    if (!ticket || ticket.client_phone !== phone) return res.status(404).json({ error: 'Reçu introuvable' });
+    if (!['paid', 'active', 'completed'].includes(ticket.status)) {
+      return res.status(409).json({ error: 'Le paiement de ce ticket n’est pas confirmé' });
+    }
+    const receipt = {
+      issuer: "Bal'Art Connect",
+      ticket_code: ticket.ticket_code,
+      paid_at: ticket.paid_at || ticket.updated_at,
+      operator: ticket.operator,
+      payment_mode: ticket.payment_mode,
+      payment_status: ticket.payment_status,
+      amount_htg: Number(ticket.amount_htg),
+      amount_micro_htg: Number(ticket.amount_micro_htg),
+      total_seconds: Number(ticket.total_seconds),
+      source_language: ticket.source_language,
+      target_language: ticket.target_language,
+      channel: ticket.channel,
+      department_code: ticket.department_code,
+      cost_center: ticket.cost_center,
+      phone: phone.slice(0, 7) + "••••" + phone.slice(-2),
+    };
+    const canonical = JSON.stringify(receipt);
+    const sha256 = crypto.createHash('sha256').update(canonical, 'utf8').digest('hex');
+    res.set('Content-Disposition', `attachment; filename="balart-receipt-${ticket.ticket_code}.json"`);
+    res.json({ receipt, sha256 });
+  } catch (error) {
+    console.error('[RECEIPT] Échec de génération du reçu:', error);
+    res.status(500).json({ error: 'Reçu indisponible' });
+  }
+});
+
 app.get('/api/admin/finance-stats', requireRole('teacher'), async (req, res) => {
   try {
-    const moncashRow = await get(
-      "SELECT COALESCE(SUM(amount_htg), 0) AS total FROM call_tickets WHERE operator='moncash' AND status IN ('paid','active','completed')",
+    const liveTotals = await get(
+      `SELECT COUNT(*) AS sessions, COALESCE(AVG(MAX(0, total_seconds - remaining_seconds)), 0) AS average_seconds,
+       COALESCE(SUM(amount_micro_htg), 0) AS revenue_micro_htg,
+       COALESCE(SUM(remaining_seconds), 0) AS remaining_seconds
+       FROM call_tickets WHERE payment_mode='tranzak_live' AND status IN ('paid','active','completed')`,
     );
-    const natcashRow = await get(
-      "SELECT COALESCE(SUM(amount_htg), 0) AS total FROM call_tickets WHERE operator='natcash' AND status IN ('paid','active','completed')",
+    const sandboxTotals = await get(
+      `SELECT COUNT(*) AS sessions, COALESCE(SUM(amount_micro_htg), 0) AS revenue_micro_htg
+       FROM call_tickets WHERE payment_mode='sandbox' AND status IN ('paid','active','completed')`,
     );
-    const reserveRow = await get(
-      "SELECT COALESCE(SUM(remaining_seconds), 0) AS seconds FROM call_tickets WHERE remaining_seconds > 0",
+    const providerTotals = await all(
+      `SELECT operator, COALESCE(SUM(amount_micro_htg), 0) AS revenue_micro_htg
+       FROM call_tickets WHERE payment_mode='tranzak_live' AND status IN ('paid','active','completed')
+       GROUP BY operator`,
+    );
+    const languageSpend = await all(
+      `SELECT target_language, COUNT(*) AS sessions, COALESCE(SUM(amount_micro_htg), 0) AS spend_micro_htg,
+       COALESCE(AVG(MAX(0, total_seconds - remaining_seconds)), 0) AS average_seconds
+       FROM call_tickets WHERE payment_mode='tranzak_live' AND status IN ('paid','active','completed')
+       GROUP BY target_language ORDER BY spend_micro_htg DESC`,
     );
     const replayRow = await get('SELECT COUNT(*) AS count FROM processed_payment_events');
     const recentTickets = await all(
-      'SELECT ticket_code, operator, amount_htg, status, payment_status, updated_at FROM call_tickets ORDER BY updated_at DESC, id DESC LIMIT 20',
+      'SELECT ticket_code, operator, amount_htg, amount_micro_htg, payment_mode, target_language, channel, status, payment_status, updated_at FROM call_tickets ORDER BY updated_at DESC, id DESC LIMIT 20',
     );
+    const auditRoot = await nativeBridge.getRoot();
+    const byProvider = { moncash_micro_htg: 0, natcash_micro_htg: 0 };
+    providerTotals.forEach((row) => {
+      if (row.operator === 'moncash') byProvider.moncash_micro_htg = Number(row.revenue_micro_htg) || 0;
+      if (row.operator === 'natcash') byProvider.natcash_micro_htg = Number(row.revenue_micro_htg) || 0;
+    });
     res.json({
       revenue: {
-        moncash_htg: Number(moncashRow.total) || 0,
-        natcash_htg: Number(natcashRow.total) || 0,
+        moncash_htg: byProvider.moncash_micro_htg / 1000000,
+        natcash_htg: byProvider.natcash_micro_htg / 1000000,
       },
-      minutes: { reserve: Math.floor((Number(reserveRow.seconds) || 0) / 60) },
+      minutes: { reserve: Math.floor((Number(liveTotals.remaining_seconds) || 0) / 60) },
       replay_rate: Number(replayRow.count) || 0,
+      live: {
+        sessions: Number(liveTotals.sessions) || 0,
+        average_duration_seconds: Math.round(Number(liveTotals.average_seconds) || 0),
+        revenue_micro_htg: Number(liveTotals.revenue_micro_htg) || 0,
+        spend_by_language: languageSpend.map((row) => ({
+          target_language: row.target_language,
+          sessions: Number(row.sessions) || 0,
+          spend_micro_htg: Number(row.spend_micro_htg) || 0,
+          average_duration_seconds: Math.round(Number(row.average_seconds) || 0),
+        })),
+      },
+      sandbox: {
+        sessions: Number(sandboxTotals.sessions) || 0,
+        revenue_micro_htg: Number(sandboxTotals.revenue_micro_htg) || 0,
+      },
+      audit: { count: auditRoot.count, root: auditRoot.root },
       recent_tickets: recentTickets,
       updated_at: new Date().toISOString(),
     });
   } catch (err) {
     res.status(500).json({ error: 'Statistiques financières indisponibles' });
+  }
+});
+
+app.get('/api/agents/withdrawals', requireRole('teacher'), async (req, res) => {
+  try {
+    const rows = await all(
+      'SELECT id, amount_micro_htg, provider, status, created_at FROM agent_withdrawal_requests WHERE agent_handle=? ORDER BY id DESC LIMIT 20',
+      [req.user.handle],
+    );
+    res.json(rows);
+  } catch (error) {
+    console.error('[WITHDRAWAL] Échec du chargement des demandes:', error);
+    res.status(500).json({ error: 'Demandes de retrait indisponibles' });
+  }
+});
+
+app.post('/api/agents/withdrawals', requireRole('teacher'), async (req, res) => {
+  try {
+    const phone = String((req.body || {}).phone || '').replace(/\s+/g, '');
+    const provider = String((req.body || {}).provider || '').toLowerCase();
+    const amountMicroHtg = parseMicroHtg((req.body || {}).amount_htg);
+    if (!validHaitiPhone(phone)) return res.status(400).json({ error: 'Téléphone Haïti invalide (+509...)' });
+    if (!['moncash', 'natcash'].includes(provider)) return res.status(400).json({ error: 'Fournisseur mobile money invalide' });
+    if (amountMicroHtg === null) return res.status(400).json({ error: 'Montant HTG invalide (maximum six décimales)' });
+    const result = await run(
+      `INSERT INTO agent_withdrawal_requests (agent_handle, phone, amount_micro_htg, provider)
+       VALUES (?, ?, ?, ?)`,
+      [req.user.handle, phone, amountMicroHtg, provider],
+    );
+    await nativeBridge.append({
+      type: 'agent.withdrawal.requested',
+      request_id: result.id,
+      agent_handle: req.user.handle,
+      amount_micro_htg: amountMicroHtg,
+      provider,
+      timestamp: new Date().toISOString(),
+    });
+    res.status(201).json({
+      id: result.id,
+      amount_micro_htg: amountMicroHtg,
+      provider,
+      status: 'pending_review',
+      payout_sent: false,
+    });
+  } catch (error) {
+    console.error('[WITHDRAWAL] Échec de création de demande:', error);
+    res.status(500).json({ error: 'Impossible d’enregistrer la demande de retrait' });
   }
 });
 

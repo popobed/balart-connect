@@ -73,12 +73,29 @@ async function main() {
   });
   if (!confirmed.confirmed || confirmed.ticket.remaining_seconds !== 600) throw new Error('Étape A: confirmation/600 secondes incorrectes');
   console.log('PASS Étape A2 — Paiement confirmé: 600 secondes');
+  const receipt = await request('GET', '/api/tickets/' + encodeURIComponent(init.ticket_code) + '/receipt?phone=' + encodeURIComponent(phone));
+  if (!receipt.receipt || !/^[a-f0-9]{64}$/.test(receipt.sha256) || receipt.receipt.amount_micro_htg !== 250000000) {
+    throw new Error('Étape A3: reçu SHA-256 ou montant fixe invalide');
+  }
+  console.log('PASS Étape A3 — Reçu certifié SHA-256 et montant micro-HTG');
 
   const login = await request('POST', '/api/auth/login', {
     handle: 'prof_jean',
     password: 'PassProf2026!',
   });
   if (!login.token) throw new Error('Connexion prof_jean impossible');
+  const withdrawal = await request('POST', '/api/agents/withdrawals', {
+    phone,
+    provider: 'moncash',
+    amount_htg: '0.000001',
+  }, login.token);
+  if (withdrawal.status !== 'pending_review' || withdrawal.payout_sent !== false) {
+    throw new Error('Demande de retrait non isolée en examen manuel');
+  }
+  const queue = await request('GET', '/api/language/calls', null, login.token);
+  const queuedCall = queue.find((call) => call.ticket_code === init.ticket_code);
+  if (!queuedCall) throw new Error('Appel payé absent de la file agent');
+  await request('POST', '/api/language/calls/' + queuedCall.id + '/accept', {}, login.token);
 
   const clientWs = new WebSocket(WS_URL);
   const agentWs = new WebSocket(WS_URL);
@@ -88,12 +105,21 @@ async function main() {
     new Promise((resolve, reject) => { agentWs.once('open', resolve); agentWs.once('error', reject); }),
   ]);
 
+  const clientJoined = waitForMessage(clientWs, (data) => data.type === 'call:joined', 5000);
+  clientWs.send(JSON.stringify({
+    type: 'call:accept',
+    ticketCode: init.ticket_code,
+    remainingSeconds: 600,
+  }));
+  await clientJoined;
+
   const statusPromise = waitForMessage(agentWs, (data) => data.type === 'agent:status' && data.status === 'in_call', 5000);
   agentWs.send(JSON.stringify({
     type: 'call:accept',
     ticketCode: init.ticket_code,
     remainingSeconds: 600,
     agentHandle: 'prof_jean',
+    authToken: login.token,
   }));
 
   const status = await statusPromise;
@@ -135,8 +161,10 @@ async function main() {
   }));
 
   const stats = await request('GET', '/api/admin/finance-stats', null, login.token);
-  if (Number(stats.revenue.moncash_htg) < 250) throw new Error('Étape D: revenus MonCash 250 HTG absents');
-  console.log('PASS Étape D — Revenus MonCash:', stats.revenue.moncash_htg.toFixed ? stats.revenue.moncash_htg.toFixed(2) : stats.revenue.moncash_htg, 'HTG');
+  if (Number(stats.sandbox.sessions) < 1 || Number(stats.sandbox.revenue_micro_htg) < 250000000) {
+    throw new Error('Étape D: métriques Sandbox MonCash absentes ou mélangées aux revenus live');
+  }
+  console.log('PASS Étape D — Revenus MonCash isolés du Sandbox:', stats.sandbox.sessions, 'session(s)');
 
   try { clientWs.close(); } catch (e) {}
   try { agentWs.close(); } catch (e) {}

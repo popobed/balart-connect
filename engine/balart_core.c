@@ -1,10 +1,13 @@
 #include <ctype.h>
 #include <errno.h>
 #include <inttypes.h>
+#include <limits.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+
+#define MERKLE_MAX_LEVELS (sizeof(size_t) * CHAR_BIT)
 
 typedef struct {
   uint32_t state[8];
@@ -12,6 +15,11 @@ typedef struct {
   uint8_t block[64];
   size_t block_length;
 } sha256_context;
+
+typedef struct {
+  size_t count;
+  _Alignas(64) uint8_t frontier[MERKLE_MAX_LEVELS][32];
+} merkle_state;
 
 static const uint32_t sha256_constants[64] = {
   0x428a2f98U, 0x71374491U, 0xb5c0fbcfU, 0xe9b5dba5U,
@@ -194,51 +202,63 @@ static void hash_parent(const uint8_t left[32], const uint8_t right[32], uint8_t
   sha256(node, sizeof(node), digest);
 }
 
-static int append_leaf(uint8_t (**leaves)[32], size_t *count, size_t *capacity,
-                       const uint8_t *data, size_t length, uint8_t digest[32]) {
-  if (*count == *capacity) {
-    size_t next_capacity = *capacity == 0U ? 16U : *capacity * 2U;
-    if (next_capacity < *capacity || next_capacity > SIZE_MAX / sizeof(**leaves)) return 0;
-    void *next = realloc(*leaves, next_capacity * sizeof(**leaves));
-    if (next == NULL) return 0;
-    *leaves = (uint8_t (*)[32])next;
-    *capacity = next_capacity;
+static int append_leaf(merkle_state *state, const uint8_t *data, size_t length,
+                       uint8_t digest[32]) {
+  if (state == NULL || state->count == SIZE_MAX) return 0;
+  uint8_t carry[32];
+  hash_leaf(data, length, carry);
+  memcpy(digest, carry, sizeof(carry));
+  size_t occupied = state->count;
+  size_t level = 0;
+  while ((occupied & (size_t)1U) != 0U) {
+    if (level + 1U >= MERKLE_MAX_LEVELS) return 0;
+    uint8_t parent[32];
+    hash_parent(state->frontier[level], carry, parent);
+    memcpy(carry, parent, sizeof(parent));
+    occupied >>= 1U;
+    ++level;
   }
-  hash_leaf(data, length, digest);
-  memcpy((*leaves)[*count], digest, 32U);
-  ++*count;
+  memcpy(state->frontier[level], carry, sizeof(carry));
+  ++state->count;
   return 1;
 }
 
-static int merkle_root(const uint8_t (*leaves)[32], size_t count, uint8_t root[32]) {
-  if (count == 0U) {
+static int merkle_root(const merkle_state *state, uint8_t root[32]) {
+  if (state == NULL || root == NULL) return 0;
+  if (state->count == 0U) {
     sha256(NULL, 0U, root);
     return 1;
   }
-  if (count > SIZE_MAX / 32U) return 0;
-  uint8_t (*level)[32] = (uint8_t (*)[32])malloc(count * sizeof(*level));
-  if (level == NULL) return 0;
-  memcpy(level, leaves, count * sizeof(*level));
-
-  size_t level_count = count;
-  while (level_count > 1U) {
-    size_t next_count = (level_count + 1U) / 2U;
-    for (size_t i = 0; i < next_count; ++i) {
-      size_t left = i * 2U;
-      size_t right = left + 1U < level_count ? left + 1U : left;
-      uint8_t parent[32];
-      hash_parent(level[left], level[right], parent);
-      memcpy(level[i], parent, sizeof(parent));
+  uint8_t accumulator[32];
+  size_t accumulator_level = 0;
+  int has_accumulator = 0;
+  for (size_t level = 0; level < MERKLE_MAX_LEVELS; ++level) {
+    if (((state->count >> level) & (size_t)1U) == 0U) continue;
+    if (!has_accumulator) {
+      memcpy(accumulator, state->frontier[level], sizeof(accumulator));
+      accumulator_level = level;
+      has_accumulator = 1;
+      continue;
     }
-    level_count = next_count;
+    while (accumulator_level < level) {
+      uint8_t parent[32];
+      hash_parent(accumulator, accumulator, parent);
+      memcpy(accumulator, parent, sizeof(parent));
+      ++accumulator_level;
+    }
+    uint8_t parent[32];
+    hash_parent(state->frontier[level], accumulator, parent);
+    memcpy(accumulator, parent, sizeof(parent));
+    accumulator_level = level + 1U;
   }
-  memcpy(root, level[0], 32U);
-  free(level);
+  if (!has_accumulator) return 0;
+  memcpy(root, accumulator, sizeof(accumulator));
   return 1;
 }
 
 static int validate_plan(int64_t minutes, int64_t amount_htg,
-                         int64_t *amount_minor, int64_t *seconds) {
+                         int64_t *amount_minor, int64_t *amount_micro_htg,
+                         int64_t *seconds) {
   int64_t expected_amount;
   switch (minutes) {
     case 10: expected_amount = 250; break;
@@ -247,7 +267,9 @@ static int validate_plan(int64_t minutes, int64_t amount_htg,
     default: return 0;
   }
   if (amount_htg != expected_amount || amount_htg > INT64_MAX / 100) return 0;
+  if (amount_htg > INT64_MAX / INT64_C(1000000)) return 0;
   *amount_minor = amount_htg * 100;
+  *amount_micro_htg = amount_htg * INT64_C(1000000);
   *seconds = minutes * 60;
   return 1;
 }
@@ -286,24 +308,37 @@ static int run_self_test(void) {
   uint8_t actual[32];
   uint8_t leaf[32];
   uint8_t root[32];
-  uint8_t (*leaves)[32] = NULL;
-  size_t count = 0;
-  size_t capacity = 0;
+  merkle_state state = { 0 };
   int64_t amount_minor = 0;
+  int64_t amount_micro_htg = 0;
   int64_t seconds = 0;
 
   sha256(abc, sizeof(abc), actual);
   if (memcmp(actual, expected, sizeof(expected)) != 0) return 0;
-  if (!validate_plan(10, 250, &amount_minor, &seconds)
-      || amount_minor != 25000 || seconds != 600) return 0;
-  if (!append_leaf(&leaves, &count, &capacity, abc, sizeof(abc), leaf)) return 0;
-  if (!merkle_root((const uint8_t (*)[32])leaves, count, root)) {
-    free(leaves);
-    return 0;
-  }
-  int pass = count == 1U && memcmp(leaf, root, sizeof(root)) == 0;
-  free(leaves);
-  return pass;
+  if (!validate_plan(10, 250, &amount_minor, &amount_micro_htg, &seconds)
+      || amount_minor != 25000 || amount_micro_htg != INT64_C(250000000)
+      || seconds != 600) return 0;
+  if (!append_leaf(&state, abc, sizeof(abc), leaf)
+      || !merkle_root(&state, root)
+      || state.count != 1U || memcmp(leaf, root, sizeof(root)) != 0) return 0;
+
+  static const uint8_t def[] = { 'd', 'e', 'f' };
+  static const uint8_t ghi[] = { 'g', 'h', 'i' };
+  uint8_t first_leaf[32];
+  uint8_t second_leaf[32];
+  uint8_t third_leaf[32];
+  uint8_t left[32];
+  uint8_t right[32];
+  uint8_t expected_root[32];
+  state.count = 0;
+  if (!append_leaf(&state, abc, sizeof(abc), first_leaf)
+      || !append_leaf(&state, def, sizeof(def), second_leaf)
+      || !append_leaf(&state, ghi, sizeof(ghi), third_leaf)) return 0;
+  hash_parent(first_leaf, second_leaf, left);
+  hash_parent(third_leaf, third_leaf, right);
+  hash_parent(left, right, expected_root);
+  return merkle_root(&state, root) && state.count == 3U
+    && memcmp(root, expected_root, sizeof(root)) == 0;
 }
 
 int main(int argc, char **argv) {
@@ -320,14 +355,18 @@ int main(int argc, char **argv) {
     return EXIT_FAILURE;
   }
 
-  uint8_t (*leaves)[32] = NULL;
-  size_t count = 0;
-  size_t capacity = 0;
+  merkle_state state = { 0 };
   char line[131072];
   while (fgets(line, sizeof(line), stdin) != NULL) {
     size_t line_length = strlen(line);
     if (line_length > 0U && line[line_length - 1U] == '\n') line[--line_length] = '\0';
     if (line_length > 0U && line[line_length - 1U] == '\r') line[--line_length] = '\0';
+
+    if (strcmp(line, "PING") == 0) {
+      (void)puts("{\"ok\":true,\"pong\":true}");
+      (void)fflush(stdout);
+      continue;
+    }
 
     switch (line[0]) {
       case 'A': {
@@ -337,7 +376,7 @@ int main(int argc, char **argv) {
         char leaf_hex[65];
         if (line_length < 2U || line[1] != ' '
             || !decode_hex(line + 2U, &data, &data_length)
-            || !append_leaf(&leaves, &count, &capacity, data, data_length, leaf)) {
+            || !append_leaf(&state, data, data_length, leaf)) {
           free(data);
           (void)puts("{\"ok\":false,\"error\":\"invalid_append\"}");
           (void)fflush(stdout);
@@ -345,7 +384,7 @@ int main(int argc, char **argv) {
         }
         free(data);
         encode_hex(leaf, sizeof(leaf), leaf_hex);
-        (void)printf("{\"ok\":true,\"count\":%zu,\"leaf\":\"%s\"}\n", count, leaf_hex);
+        (void)printf("{\"ok\":true,\"count\":%zu,\"leaf\":\"%s\"}\n", state.count, leaf_hex);
         (void)fflush(stdout);
         break;
       }
@@ -353,29 +392,31 @@ int main(int argc, char **argv) {
         int64_t minutes = 0;
         int64_t amount_htg = 0;
         int64_t amount_minor = 0;
+        int64_t amount_micro_htg = 0;
         int64_t seconds = 0;
         if (line_length < 4U || line[1] != ' '
             || !parse_int64_pair(line + 2U, &minutes, &amount_htg)
-            || !validate_plan(minutes, amount_htg, &amount_minor, &seconds)) {
+            || !validate_plan(minutes, amount_htg, &amount_minor, &amount_micro_htg, &seconds)) {
           (void)puts("{\"ok\":false,\"error\":\"invalid_plan\"}");
           (void)fflush(stdout);
           break;
         }
-        (void)printf("{\"ok\":true,\"amount_minor\":%" PRId64 ",\"seconds\":%" PRId64 "}\n",
-          amount_minor, seconds);
+        (void)printf("{\"ok\":true,\"amount_minor\":%" PRId64
+          ",\"amount_micro_htg\":%" PRId64 ",\"seconds\":%" PRId64 "}\n",
+          amount_minor, amount_micro_htg, seconds);
         (void)fflush(stdout);
         break;
       }
       case 'R': {
         uint8_t root[32];
         char root_hex[65];
-        if (line_length != 1U || !merkle_root((const uint8_t (*)[32])leaves, count, root)) {
+        if (line_length != 1U || !merkle_root(&state, root)) {
           (void)puts("{\"ok\":false,\"error\":\"root_unavailable\"}");
           (void)fflush(stdout);
           break;
         }
         encode_hex(root, sizeof(root), root_hex);
-        (void)printf("{\"ok\":true,\"count\":%zu,\"root\":\"%s\"}\n", count, root_hex);
+        (void)printf("{\"ok\":true,\"count\":%zu,\"root\":\"%s\"}\n", state.count, root_hex);
         (void)fflush(stdout);
         break;
       }
@@ -385,6 +426,5 @@ int main(int argc, char **argv) {
         break;
     }
   }
-  free(leaves);
   return EXIT_SUCCESS;
 }

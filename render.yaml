@@ -6,7 +6,7 @@ services:
     region: virginia
     buildCommand: npm ci && npm run build:native
     startCommand: node server.js
-    healthCheckPath: /api/health
+    healthCheckPath: /api/public/sla
     envVars:
       - key: NODE_ENV
         value: production
@@ -28,3 +28,9 @@ services:
         sync: false
       - key: TURN_CREDENTIAL
         sync: false
+      - key: ALERT_WEBHOOK_URL
+        sync: false
+      - key: ALERT_TELEGRAM_CHAT_ID
+        sync: false
+      - key: SLA_MAX_RSS_MB
+        value: 512

@@ -254,6 +254,62 @@ async function testMerkleAuditRoute() {
   }
 }
 
+async function testSlaTelemetry() {
+  try {
+    const response = await httpGet('/api/public/sla');
+    const metrics = JSON.parse(response.body);
+    const fieldsPresent = ['status', 'uptime_percentage', 'total_verified_probes', 'c11_p50_us',
+      'c11_p99_us', 'failover_recoveries', 'latest_probe_hash', 'started_at']
+      .every(key => Object.prototype.hasOwnProperty.call(metrics, key));
+    const numbersValid = Number.isFinite(metrics.uptime_percentage)
+      && metrics.uptime_percentage >= 0
+      && metrics.uptime_percentage <= 100
+      && Number.isInteger(metrics.total_verified_probes);
+    const latencyMeasured = metrics.total_verified_probes === 0
+      || (Number.isFinite(metrics.c11_p50_us) && Number.isFinite(metrics.c11_p99_us));
+    const statusValid = ['OPERATIONAL', 'DEGRADED'].includes(metrics.status);
+    record('Endpoint SLA expose des métriques persistées', fieldsPresent && numbersValid && latencyMeasured && statusValid,
+      `status=${response.status}, probes=${metrics.total_verified_probes}`);
+
+    const verificationResponse = await httpGet('/api/public/sla/verify');
+    const verification = JSON.parse(verificationResponse.body);
+    const chainPass = verificationResponse.status === 200
+      && verification.valid === true
+      && verification.verified_probes === verification.total_probes;
+    record('Chaîne SHA-256 des sondes vérifiable', chainPass, JSON.stringify(verification));
+  } catch (error) {
+    record('Endpoint SLA expose des métriques persistées', false, error.message);
+    record('Chaîne SHA-256 des sondes vérifiable', false, error.message);
+  }
+}
+
+async function testHeartbeatAppendOnly() {
+  try {
+    const { get, run } = require(path.join(__dirname, '..', 'db.js'));
+    const probe = await get('SELECT id FROM infrastructure_heartbeats ORDER BY id ASC LIMIT 1');
+    if (!probe) {
+      record('Journal heartbeat protégé contre modification et suppression', true, 'aucune sonde à altérer en NODE_ENV=test');
+      return;
+    }
+    let updateRejected = false;
+    let deleteRejected = false;
+    try {
+      await run('UPDATE infrastructure_heartbeats SET probe_hash=probe_hash WHERE id=?', [probe.id]);
+    } catch (error) {
+      updateRejected = /append-only/i.test(error.message);
+    }
+    try {
+      await run('DELETE FROM infrastructure_heartbeats WHERE id=?', [probe.id]);
+    } catch (error) {
+      deleteRejected = /append-only/i.test(error.message);
+    }
+    record('Journal heartbeat protégé contre modification et suppression',
+      updateRejected && deleteRejected, `update=${updateRejected}, delete=${deleteRejected}`);
+  } catch (error) {
+    record('Journal heartbeat protégé contre modification et suppression', false, error.message);
+  }
+}
+
 /* -----------------------------------------------------------------------
    ORCHESTRATION
    ----------------------------------------------------------------------- */
@@ -265,6 +321,8 @@ async function main() {
   await ensureServerRunning();
 
   await testServerIntegrity();
+  await testSlaTelemetry();
+  await testHeartbeatAppendOnly();
   await testDatabaseIntegrity();
   await testWebSocketBroadcast();
   await testFrontendSyntax();

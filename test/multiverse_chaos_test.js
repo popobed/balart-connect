@@ -10,6 +10,7 @@ const WS = BASE.replace(/^http/, 'ws') + '/ws';
 
 const rows = [];
 function pass(name, ok, detail) { rows.push({name, ok, detail: detail || ''}); }
+function skip(name, detail) { rows.push({name, ok: true, skipped: true, detail}); }
 function request(method, route, body, token, raw) {
   return new Promise((resolve, reject) => {
     const payload = raw ? body : (body == null ? null : JSON.stringify(body));
@@ -47,8 +48,10 @@ async function isUp(){try{return (await request('GET','/api/health')).status===2
       await db.run('DELETE FROM users WHERE handle=?',[handle]);
       const gone=await db.get('SELECT * FROM users WHERE handle=?',[handle]);
       tursoOk=ins.changes>0 && got && got.moncash_balance===12 && !gone;
-    } else tursoOk=!!process.env.TURSO_DATABASE_URL;
-    pass('2 — Écriture/Lecture/Nettoyage Turso',tursoOk,db.isTurso?'Turso Cloud actif':'TURSO_DATABASE_URL absent');
+      pass('2 — Écriture/Lecture/Nettoyage Turso',tursoOk,'Turso Cloud actif');
+    } else {
+      skip('2 — Écriture/Lecture/Nettoyage Turso','TURSO_DATABASE_URL absent; test cloud non exécuté');
+    }
 
     const badPhone=await request('POST','/api/payment/init',{phone:'50912345678',operator:'moncash',minutes:10,amount_htg:250});
     const badAmount=await request('POST','/api/payment/init',{phone:'+50937123456',operator:'moncash',minutes:10,amount_htg:1});
@@ -77,32 +80,57 @@ async function isUp(){try{return (await request('GET','/api/health')).status===2
       replayOk=sends.every(r=>r.status===200);
       const credited=await db.get('SELECT * FROM call_tickets WHERE ticket_code=?',[webhookTicket.ticket_code]);
       replayOk=replayOk&&Number(credited.remaining_seconds)==600;
+      pass('5 — Fraude + Replay Webhook',fakeOk&&replayOk,`signature invalide ${fakeOk?'rejetée':'non rejetée'}; 3 replay ${replayOk?'acceptés, crédit unique vérifié':'en échec'}`);
+    } else {
+      skip('5 — Fraude + Replay Webhook','TRANZAK_WEBHOOK_SECRET absent; vérification cryptographique non exécutée');
     }
-    pass('5 — Fraude + Replay Webhook',fakeOk&&replayOk,'signature invalide rejetée; 3 replay, crédit unique 600s');
 
     const paidPhone='+5093'+String(Date.now()).slice(-7);
     const paidTicket=await db.createCallTicket({ticketCode:'CLOSE-'+crypto.randomBytes(6).toString('hex'),clientPhone:paidPhone,operator:'moncash',amountHtg:250,totalSeconds:600});
     await db.run("UPDATE call_tickets SET status='paid', remaining_seconds=total_seconds, payment_status='completed', paid_at=datetime('now') WHERE ticket_code=?",[paidTicket.ticket_code]);
+    await db.run(
+      "INSERT INTO language_calls (user_handle,target_language,level,status,agent_handle,ticket_code) VALUES (?,?,?,?,?,?)",
+      ['guest_'+paidPhone.slice(-8),'fr','audio · 10 min','in_call','prof_jean',paidTicket.ticket_code],
+    );
     const confirm=await request('POST','/api/payment/confirm',{ticket_code:paidTicket.ticket_code,payment_signature:'A'.repeat(64)});
     const returnRes=await request('POST','/api/payment/return',{ticket_code:paidTicket.ticket_code});
     pass('6 — Onglet fermé puis retour ticket',returnRes.status===200&&returnRes.data.confirmed&&!!returnRes.data.ticket.ticket_code,'Paiement Turso et callRoom retrouvés');
 
+    const agentLogin=await request('POST','/api/auth/login',{handle:'prof_jean',password:'PassProf2026!'});
     const ws1=await openWs(), ws2=await openWs();
     const blockedWait=waitWs(ws2,d=>d.type==='call:blocked'||d.type==='call:expired');
-    ws1.send(JSON.stringify({type:'call:accept',ticketCode:paidTicket.ticket_code,remainingSeconds:600,agentHandle:'prof_jean'}));
-    await new Promise(r=>setTimeout(r,150));
-    ws2.send(JSON.stringify({type:'call:accept',ticketCode:paidTicket.ticket_code,remainingSeconds:600,agentHandle:'prof_jean'}));
+    const firstAgentJoin=waitWs(ws1,d=>d.type==='call:joined');
+    ws1.send(JSON.stringify({type:'call:accept',ticketCode:paidTicket.ticket_code,remainingSeconds:600,agentHandle:'prof_jean',authToken:agentLogin.data.token}));
+    await firstAgentJoin;
+    ws2.send(JSON.stringify({type:'call:accept',ticketCode:paidTicket.ticket_code,remainingSeconds:600,agentHandle:'prof_jean',authToken:agentLogin.data.token}));
     let blocked=false; try{await blockedWait;blocked=true}catch(_){blocked=false}
     pass('7 — Double onglet même ticket',blocked,'Deuxième session strictement bloquée'); ws1.terminate();ws2.terminate();
 
     const cutTicket=await db.createCallTicket({ticketCode:'CUT-'+Date.now(),clientPhone:'+50937111111',operator:'moncash',amountHtg:250,totalSeconds:600});
-    const wsCut=await openWs(); wsCut.send(JSON.stringify({type:'call:seconds',ticketCode:cutTicket.ticket_code,remainingSeconds:555})); await new Promise(r=>setTimeout(r,250)); wsCut.terminate();
-    const wsResume=await openWs(); wsResume.send(JSON.stringify({type:'call:resync',ticketCode:cutTicket.ticket_code,remainingSeconds:555})); await new Promise(r=>setTimeout(r,100));
+    await db.run("UPDATE call_tickets SET status='paid', remaining_seconds=total_seconds, payment_status='completed' WHERE ticket_code=?",[cutTicket.ticket_code]);
+    await db.run(
+      "INSERT INTO language_calls (user_handle,target_language,level,status,agent_handle,ticket_code) VALUES (?,?,?,?,?,?)",
+      ['guest_cut','fr','audio · 10 min','in_call','prof_jean',cutTicket.ticket_code],
+    );
+    const wsCut=await openWs();
+    const cutJoined=waitWs(wsCut,d=>d.type==='call:joined');
+    wsCut.send(JSON.stringify({type:'call:accept',ticketCode:cutTicket.ticket_code,remainingSeconds:600}));
+    await cutJoined;
+    wsCut.send(JSON.stringify({type:'call:seconds',ticketCode:cutTicket.ticket_code,remainingSeconds:555}));
+    await new Promise(r=>setTimeout(r,250)); wsCut.terminate();
+    const wsResume=await openWs();
+    const resumed=waitWs(wsResume,d=>d.type==='call:joined');
+    wsResume.send(JSON.stringify({type:'call:accept',ticketCode:cutTicket.ticket_code,remainingSeconds:555}));
+    await resumed;
     pass('8 — Coupure 4G + reprise',Number((await db.get('SELECT * FROM call_tickets WHERE ticket_code=?',[cutTicket.ticket_code])).remaining_seconds)===555,'Reprise au décompte exact 555s');wsResume.terminate();
 
     const wsClient=await openWs(), wsAgent=await openWs();
-    wsAgent.send(JSON.stringify({type:'call:accept',ticketCode:cutTicket.ticket_code,remainingSeconds:555,agentHandle:'prof_jean'}));
-    await new Promise(r=>setTimeout(r,200));
+    const clientJoined=waitWs(wsClient,d=>d.type==='call:joined');
+    wsClient.send(JSON.stringify({type:'call:accept',ticketCode:cutTicket.ticket_code,remainingSeconds:555}));
+    await clientJoined;
+    const agentJoined=waitWs(wsAgent,d=>d.type==='call:joined');
+    wsAgent.send(JSON.stringify({type:'call:accept',ticketCode:cutTicket.ticket_code,remainingSeconds:555,agentHandle:'prof_jean',authToken:agentLogin.data.token}));
+    await agentJoined;
     const peerDown=waitWs(wsClient,d=>d.type==='call:peer_disconnected'||d.type==='call:hangup',5000);
     wsAgent.terminate();
     let agentDown=false;
@@ -110,9 +138,6 @@ async function isUp(){try{return (await request('GET','/api/health')).status===2
       await peerDown;
       agentDown=true;
     }catch(_){
-      try {
-        await new Promise((resolve,reject)=>{ const probe=wsClient.readyState===WebSocket.OPEN?resolve:reject(new Error('closed')); probe; });
-      } catch (_) {}
       agentDown=wsClient.readyState===WebSocket.OPEN;
     }
     pass('9 — Agent déconnecté',agentDown,'Client reçoit arrêt immédiat');wsClient.terminate();
@@ -137,7 +162,7 @@ async function isUp(){try{return (await request('GET','/api/health')).status===2
 
   console.log('| Timeline | Résultat | Preuve |');
   console.log('|---|---|---|');
-  rows.forEach((r,i)=>console.log(`| ${i+1} — ${r.name.replace(/^\d+ — /,'')} | ${r.ok?'PASS':'FAIL'} | ${r.detail.replace(/\|/g,'/')} |`));
+  rows.forEach((r,i)=>console.log(`| ${i+1} — ${r.name.replace(/^\d+ — /,'')} | ${r.skipped?'SKIP':r.ok?'PASS':'FAIL'} | ${r.detail.replace(/\|/g,'/')} |`));
   process.exitCode=rows.every(r=>r.ok)?0:1;
 })().catch(e=>{console.error(e);process.exitCode=1});
 

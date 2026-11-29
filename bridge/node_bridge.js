@@ -12,20 +12,31 @@ let outputBuffer = '';
 let pending = [];
 let database = null;
 let queue = Promise.resolve();
+let recoveryPromise = null;
+let recoveryError = null;
+let starting = null;
+let onFailover = null;
+let stopping = false;
+const RESPONSE_TIMEOUT_MS = 250;
 
 function rejectPending(error) {
   const waiting = pending;
   pending = [];
-  waiting.forEach((request) => request.reject(error));
+  waiting.forEach((request) => {
+    clearTimeout(request.timer);
+    request.reject(error);
+  });
 }
 
 function startProcess() {
   if (child) return Promise.resolve();
+  if (starting) return starting;
+  if (stopping) return Promise.reject(new Error('Bridge natif arrêté.'));
   if (!fs.existsSync(binaryPath)) {
     return Promise.reject(new Error('Moteur C11 absent. Exécutez npm run build:native.'));
   }
 
-  return new Promise((resolve, reject) => {
+  starting = new Promise((resolve, reject) => {
     let started = false;
     const processHandle = spawn(binaryPath, [], { stdio: ['pipe', 'pipe', 'pipe'] });
     child = processHandle;
@@ -38,10 +49,13 @@ function startProcess() {
     processHandle.on('error', (error) => {
       if (!started) reject(error);
       rejectPending(error);
-      child = null;
+      if (child === processHandle) child = null;
+      if (started && !stopping && !recoveryPromise) recoverFromFailure(error)
+        .catch(recoveryError => console.error('[native-engine] Récupération impossible:', recoveryError.message));
     });
     processHandle.stdout.setEncoding('utf8');
     processHandle.stdout.on('data', (chunk) => {
+      if (child !== processHandle) return;
       outputBuffer += chunk;
       let newline = outputBuffer.indexOf('\n');
       while (newline !== -1) {
@@ -51,6 +65,7 @@ function startProcess() {
         if (!request) {
           rejectPending(new Error('Réponse C11 inattendue.'));
         } else {
+          clearTimeout(request.timer);
           try {
             const response = JSON.parse(line);
             if (!response.ok) request.reject(new Error('Le moteur C11 a refusé la commande: ' + response.error));
@@ -69,19 +84,38 @@ function startProcess() {
     processHandle.once('close', (code, signal) => {
       const error = new Error('Moteur C11 arrêté (code=' + code + ', signal=' + signal + ').');
       rejectPending(error);
-      if (child === processHandle) child = null;
+      const wasCurrent = child === processHandle;
+      if (wasCurrent) child = null;
+      if (wasCurrent && !stopping && !recoveryPromise) recoverFromFailure(error)
+        .catch(recoveryError => console.error('[native-engine] Récupération impossible:', recoveryError.message));
     });
-  });
+  }).finally(() => { starting = null; });
+  return starting;
 }
 
-async function command(line) {
+async function command(line, duringRecovery) {
+  if (!duringRecovery && recoveryPromise) await recoveryPromise;
+  if (!duringRecovery && recoveryError) await recoverFromFailure(recoveryError);
+  if (stopping) throw new Error('Bridge natif arrêté.');
   await startProcess();
   return new Promise((resolve, reject) => {
-    pending.push({ resolve, reject });
-    child.stdin.write(line + '\n', (error) => {
+    const processHandle = child;
+    const request = { resolve, reject, processHandle, timer: null };
+    request.timer = setTimeout(() => {
+      const error = new Error('Délai de réponse C11 dépassé (' + RESPONSE_TIMEOUT_MS + ' ms).');
+      child = null;
+      processHandle.kill();
+      rejectPending(error);
+      if (!stopping) recoverFromFailure(error)
+        .catch(recoveryError => console.error('[native-engine] Récupération impossible:', recoveryError.message));
+    }, RESPONSE_TIMEOUT_MS);
+    pending.push(request);
+    processHandle.stdin.write(line + '\n', (error) => {
       if (!error) return;
-      const request = pending.pop();
-      if (request) request.reject(error);
+      const index = pending.indexOf(request);
+      if (index !== -1) pending.splice(index, 1);
+      clearTimeout(request.timer);
+      request.reject(error);
     });
   });
 }
@@ -93,6 +127,16 @@ async function appendSerialized(eventJson) {
 
 async function replay() {
   if (!database) throw new Error('Base de données non initialisée pour le journal d’audit.');
+  if (recoveryPromise) return recoveryPromise;
+  recoveryPromise = restoreFromAudit();
+  try {
+    await recoveryPromise;
+  } finally {
+    recoveryPromise = null;
+  }
+}
+
+async function restoreFromAudit() {
   if (child) {
     const current = child;
     child = null;
@@ -101,11 +145,48 @@ async function replay() {
   }
   await startProcess();
   const rows = await database.all('SELECT event_json FROM audit_events ORDER BY id ASC');
-  for (const row of rows) await appendSerialized(String(row.event_json));
+  for (const row of rows) {
+    const encoded = Buffer.from(String(row.event_json), 'utf8').toString('hex');
+    await command('A ' + encoded, true);
+  }
+}
+
+async function recoverFromFailure(cause) {
+  if (!database) return;
+  if (recoveryPromise) return recoveryPromise;
+  recoveryPromise = (async () => {
+    let lastError = cause;
+    for (let attempt = 1; attempt <= 3; attempt += 1) {
+      try {
+        await restoreFromAudit();
+        await database.run(
+          `INSERT INTO infrastructure_sla_state (key, value) VALUES ('failover_recoveries', '1')
+           ON CONFLICT(key) DO UPDATE SET value=CAST(CAST(value AS INTEGER) + 1 AS TEXT)`
+        );
+        recoveryError = null;
+        if (onFailover) await onFailover({ error: cause.message, attempt });
+        console.error('[native-engine] Processus restauré depuis audit_events.');
+        return;
+      } catch (error) {
+        lastError = error;
+        if (attempt < 3) await new Promise(resolve => setTimeout(resolve, 250 * attempt));
+      }
+    }
+    recoveryError = lastError;
+    throw lastError;
+  })();
+  try {
+    await recoveryPromise;
+  } finally {
+    recoveryPromise = null;
+  }
 }
 
 function initialize(db) {
   database = db;
+  onFailover = db.onFailover || null;
+  stopping = false;
+  recoveryError = null;
   return replay();
 }
 
@@ -118,7 +199,7 @@ function append(event) {
     try {
       return await appendSerialized(eventJson);
     } catch (error) {
-      await replay();
+      await recoverFromFailure(error);
       throw error;
     }
   });
@@ -130,6 +211,10 @@ function getRoot() {
   return queue.then(() => command('R'));
 }
 
+function ping() {
+  return queue.then(() => command('PING'));
+}
+
 function validatePlan(minutes, amountHtg) {
   if (!Number.isSafeInteger(minutes) || !Number.isSafeInteger(amountHtg)) {
     return Promise.reject(new Error('Le forfait doit utiliser des entiers sûrs.'));
@@ -138,6 +223,7 @@ function validatePlan(minutes, amountHtg) {
 }
 
 function stop() {
+  stopping = true;
   return queue.then(() => {
     if (!child) return;
     const current = child;
@@ -149,4 +235,4 @@ function stop() {
   });
 }
 
-module.exports = { initialize, append, getRoot, validatePlan, stop };
+module.exports = { initialize, append, getRoot, ping, validatePlan, stop };
