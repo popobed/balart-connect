@@ -5,6 +5,7 @@
   "main": "server.js",
   "scripts": {
     "start": "node server.js",
+    "build": "node --check server.js && node --check platform-db.js && node --check platform-service.js && node --check public/app.js && node --check public/marketplace.js",
     "test": "node test/master_test.js"
   },
   "license": "UNLICENSED",
@@ -16,6 +17,7 @@
     "dotenv": "^18.0.10",
     "express": "^4.19.2",
     "jsonwebtoken": "^9.0.2",
+    "pg": "^8.13.1",
     "sqlite3": "^5.1.7",
     "ws": "^8.18.0"
   }

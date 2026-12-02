@@ -4,7 +4,7 @@ services:
     runtime: node
     plan: free
     region: virginia
-    buildCommand: npm install
+    buildCommand: npm install && npm run build
     startCommand: node server.js
     healthCheckPath: /api/health
     envVars:
@@ -13,11 +13,23 @@ services:
       - key: PORT
         value: 5000
       - key: PAYMENT_MODE
-        value: sandbox
+        value: disabled
+      - key: ENABLE_PAYMENT_SIMULATION
+        value: false
       - key: PUBLIC_BASE_URL
         sync: false
       - key: JWT_SECRET
         generateValue: true
+      - key: DATABASE_URL
+        sync: false
+      - key: PGSSL_MODE
+        value: require
+      - key: PLATFORM_ADMIN_EMAIL
+        sync: false
+      - key: PLATFORM_ADMIN_HANDLE
+        sync: false
+      - key: PLATFORM_ADMIN_PASSWORD
+        sync: false
       - key: TURSO_DATABASE_URL
         sync: false
       - key: TURSO_AUTH_TOKEN

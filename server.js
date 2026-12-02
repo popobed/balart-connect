@@ -21,9 +21,14 @@ const crypto = require('crypto');
 
 const { initSchema, seedDefaultAccounts, run, get, all } = require('./db');
 const callTickets = require('./db');
+const platformDb = require('./platform-db');
+const platform = require('./platform-service');
 
 const PORT = process.env.PORT ? Number(process.env.PORT) : 5000;
-const JWT_SECRET = process.env.JWT_SECRET || 'balart-production-v2-dev-secret';
+if (process.env.NODE_ENV === 'production' && !process.env.JWT_SECRET) {
+  throw new Error('JWT_SECRET is required in production');
+}
+const JWT_SECRET = process.env.JWT_SECRET || 'balart-local-development-secret';
 const COMMISSION_RATE = 0.20;
 
 const app = express();
@@ -83,6 +88,57 @@ function requireRole(role) {
   return (req, res, next) => {
     if (!req.user || (req.user.role !== role && req.user.role !== 'superadmin')) {
       return res.status(403).json({ error: 'Accès refusé' });
+    }
+
+    function platformAuth(req, res, next) {
+      if (!req.user || req.user.scope !== 'platform' || !req.user.sub || !req.user.role) {
+        return res.status(401).json({ error: 'Authentification requise' });
+      }
+      req.platformUser = { id: req.user.sub, handle: req.user.handle, role: req.user.role };
+      next();
+    }
+
+    function requirePlatformRole() {
+      const allowed = new Set(Array.from(arguments));
+      return (req, res, next) => {
+        if (!req.platformUser || !allowed.has(req.platformUser.role)) {
+          return res.status(403).json({ error: 'Accès refusé' });
+        }
+        next();
+      };
+    }
+
+    function platformHandler(handler, statusCode) {
+      return async (req, res, next) => {
+        try {
+          const result = await handler(req);
+          res.status(statusCode || 200).json(result);
+        } catch (error) {
+          if (error && error.status) {
+            return res.status(error.status).json({ error: error.message, code: error.code });
+          }
+          next(error);
+        }
+      };
+    }
+
+    function platformRoomAuth(req, res, next) {
+      const header = req.headers.authorization || '';
+      const token = header.startsWith('Bearer ') ? header.slice(7) : '';
+      if (!token) return res.status(401).json({ error: 'Jeton de salle requis' });
+      try {
+        const room = platform.verifyRoomToken(token);
+        platform.authorizeRoomToken(room, token).then((user) => {
+          req.platformUser = user;
+          req.roomSession = room;
+          next();
+        }).catch((error) => {
+          if (error && error.status) return res.status(error.status).json({ error: error.message, code: error.code });
+          next(error);
+        });
+      } catch (error) {
+        res.status(error.status || 401).json({ error: error.message, code: error.code || 'INVALID_ROOM_TOKEN' });
+      }
     }
     next();
   };
@@ -340,8 +396,13 @@ app.delete('/api/users/:handle', requireRole('superadmin'), async (req, res) => 
 // ===========================================================================
 // API — SANTÉ / SYSTÈME
 // ===========================================================================
-app.get('/api/health', (req, res) => {
-  res.json({ status: 'ok', service: 'balart-production-v2', port: PORT, ts: Date.now() });
+app.get('/api/health', async (req, res) => {
+  try {
+    await platformDb.get('SELECT 1 AS ok');
+    res.json({ status: 'ok', service: 'balart-production-v2', persistence: platformDb.isPostgres ? 'postgres' : 'local', port: PORT, ts: Date.now() });
+  } catch (error) {
+    res.status(503).json({ status: 'error', service: 'balart-production-v2', error: 'database unavailable' });
+  }
 });
 
 // ===========================================================================
@@ -556,9 +617,75 @@ app.post('/api/sections', async (req, res) => {
   }
 });
 
+// ===========================================================================
+// API — V2 MARKETPLACE, PORTFOLIOS ET SESSIONS
+// ===========================================================================
+app.post('/api/platform/auth/register', platformHandler((req) => platform.register(req.body || {}), 201));
+app.post('/api/platform/auth/login', platformHandler((req) => platform.login(req.body || {})));
+
+app.get('/api/platform/agents', platformHandler((req) => platform.searchInterpreters(req.query || {})));
+app.get('/api/platform/agents/:id', platformHandler(async (req) => {
+  const agents = await platform.searchInterpreters({});
+  const agent = agents.find((item) => item.id === req.params.id);
+  if (!agent) {
+    const error = new platform.PlatformError(404, 'Interprète introuvable', 'INTERPRETER_NOT_FOUND');
+    throw error;
+  }
+  agent.availability = await platform.listAvailability(agent.id);
+  return agent;
+}));
+
+app.post('/api/platform/intents', platformAuth, requirePlatformRole('CLIENT', 'ENTERPRISE'),
+  platformHandler((req) => platform.createIntent(req.platformUser.id, req.body || {}), 201));
+app.post('/api/platform/intents/:id/checkout', platformAuth, requirePlatformRole('CLIENT', 'ENTERPRISE'),
+  platformHandler((req) => platform.checkout(req.platformUser.id, req.params.id), 201));
+app.post('/api/platform/wallet/simulate-topup', platformAuth, requirePlatformRole('CLIENT', 'ENTERPRISE'),
+  platformHandler((req) => platform.simulateTopup(req.platformUser.id, req.body || {}), 201));
+
+app.post('/api/platform/sessions/:id/accept', platformAuth, requirePlatformRole('INTERPRETER'),
+  platformHandler((req) => platform.transitionSession(req.params.id, req.platformUser.id, 'RINGING')));
+app.post('/api/platform/sessions/:id/start', platformAuth, requirePlatformRole('CLIENT', 'INTERPRETER', 'ENTERPRISE'),
+  platformHandler((req) => platform.transitionSession(req.params.id, req.platformUser.id, 'IN_PROGRESS')));
+app.post('/api/platform/sessions/:id/extend-escrow', platformAuth, requirePlatformRole('CLIENT', 'ENTERPRISE'),
+  platformHandler((req) => platform.extendEscrow(req.platformUser.id, req.params.id, req.body || {})));
+app.post('/api/platform/sessions/:id/complete', platformAuth, requirePlatformRole('CLIENT', 'INTERPRETER', 'ENTERPRISE'),
+  platformHandler((req) => platform.completeSession(req.platformUser.id, req.params.id)));
+app.post('/api/platform/sessions/:id/reviews', platformAuth, requirePlatformRole('CLIENT'),
+  platformHandler((req) => platform.submitReview(req.platformUser.id, req.params.id, req.body || {}), 201));
+app.get('/api/platform/sessions/:id/recap', platformAuth,
+  platformHandler((req) => platform.getRecap(req.platformUser.id, req.params.id)));
+
+app.get('/api/platform/room/:id', platformRoomAuth,
+  platformHandler((req) => platform.getRoomState(req.platformUser.id, req.params.id)));
+app.get('/api/platform/sessions/:id/messages', platformAuth,
+  platformHandler((req) => platform.listMessages(req.platformUser.id, req.params.id)));
+app.post('/api/platform/sessions/:id/messages', platformAuth,
+  platformHandler((req) => platform.postMessage(req.platformUser.id, req.params.id, req.body && req.body.body), 201));
+app.get('/api/platform/sessions/:id/notes', platformAuth,
+  platformHandler((req) => platform.getNote(req.platformUser.id, req.params.id)));
+app.put('/api/platform/sessions/:id/notes', platformAuth,
+  platformHandler((req) => platform.saveNote(req.platformUser.id, req.params.id, req.body && req.body.body)));
+
+app.put('/api/platform/interpreter/presence', platformAuth, requirePlatformRole('INTERPRETER'),
+  platformHandler((req) => platform.setPresence(req.platformUser.id, req.body && req.body.status)));
+app.post('/api/platform/interpreter/availability', platformAuth, requirePlatformRole('INTERPRETER'),
+  platformHandler((req) => platform.setAvailability(req.platformUser.id, req.body && req.body.slots), 201));
+app.get('/api/platform/interpreter/availability', platformAuth, requirePlatformRole('INTERPRETER'),
+  platformHandler((req) => platform.listAvailability(req.platformUser.id)));
+app.get('/api/platform/dashboard', platformAuth,
+  platformHandler((req) => platform.listDashboard(req.platformUser)));
+app.put('/api/platform/admin/interpreters/:id/approval', platformAuth, requirePlatformRole('ADMIN'),
+  platformHandler((req) => platform.approveInterpreter(req.platformUser.id, req.params.id, req.body && req.body.status)));
+
 // SPA fallback (routes front hors /api et /ws).
 app.get(/^(?!\/api|\/ws).*/, (req, res) => {
   res.sendFile(path.join(__dirname, 'public', 'index.html'));
+});
+
+app.use((error, req, res, next) => {
+  if (res.headersSent) return next(error);
+  console.error('[HTTP] Unhandled request error:', error);
+  res.status(500).json({ error: 'Erreur interne du serveur' });
 });
 
 // ===========================================================================
@@ -566,6 +693,7 @@ app.get(/^(?!\/api|\/ws).*/, (req, res) => {
 // ===========================================================================
 async function start() {
   await initSchema();
+  await platform.initialize();
   await seedDefaultAccounts();
   await new Promise((resolve) => server.listen(PORT, resolve));
   console.log(`[BAL'ART Production V2] Serveur actif sur http://localhost:${PORT} (WS: ws://localhost:${PORT}/ws)`);
