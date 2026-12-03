@@ -10,6 +10,7 @@ const MIGRATIONS = [
   { version: '0001_platform', file: '0001_platform.sql' },
   { version: '0002_platform_settings', file: '0002_platform_settings.sql' },
   { version: '0003_source_language', file: '0003_source_language.sql' },
+  { version: '0004_session_receipts', file: '0004_session_receipts.sql' },
 ];
 const SQLITE_SCHEMA = [
   `CREATE TABLE IF NOT EXISTS platform_users (
@@ -76,7 +77,7 @@ const SQLITE_SCHEMA = [
     started_at TEXT, ended_at TEXT, duration_seconds INTEGER NOT NULL DEFAULT 0 CHECK (duration_seconds >= 0),
     gross_minor INTEGER NOT NULL DEFAULT 0 CHECK (gross_minor >= 0),
     commission_minor INTEGER NOT NULL DEFAULT 0 CHECK (commission_minor >= 0),
-    interpreter_minor INTEGER NOT NULL DEFAULT 0 CHECK (interpreter_minor >= 0),
+    interpreter_minor INTEGER NOT NULL DEFAULT 0 CHECK (interpreter_minor >= 0), receipt_hash TEXT,
     created_at TEXT NOT NULL DEFAULT (datetime('now'))
   )`,
   `CREATE TABLE IF NOT EXISTS room_tokens (
@@ -234,6 +235,17 @@ async function init() {
       await legacyDb.run('ALTER TABLE session_intents ADD COLUMN source_language_code TEXT REFERENCES languages(code)');
     }
     await legacyDb.run('INSERT INTO schema_migrations (version) VALUES (?)', ['0003_source_language']);
+  }
+  const receiptMigration = await legacyDb.get(
+    'SELECT version FROM schema_migrations WHERE version=?',
+    ['0004_session_receipts']
+  );
+  if (!receiptMigration) {
+    const sessionColumns = await legacyDb.all('PRAGMA table_info(sessions)');
+    if (!sessionColumns.some((column) => column.name === 'receipt_hash')) {
+      await legacyDb.run('ALTER TABLE sessions ADD COLUMN receipt_hash TEXT');
+    }
+    await legacyDb.run('INSERT INTO schema_migrations (version) VALUES (?)', ['0004_session_receipts']);
   }
 }
 

@@ -490,17 +490,27 @@
         '<p class="sandbox-note">[SANDBOX / TEST MODE] — aucune transaction réelle n’est traitée dans ce parcours.</p></div>' +
         '<aside class="wallet-card"><span class="market-eyebrow">PORTEFEUILLE</span><h2>Solde disponible</h2>' +
         '<strong class="wallet-amount">' + formatMinor(String(availableMinor), intent.currency) + '</strong>' +
-        '<form id="topup-form"><label>Recharge de démonstration (unités mineures)<input name="amountMinor" type="number" min="1" value="' + escapeHtml(String(estimated > availableMinor ? estimated - availableMinor : estimated)) + '" required></label>' +
+        '<form id="topup-form"><fieldset class="checkout-payment-method"><legend>Moyen de paiement — [SANDBOX / TEST MODE]</legend>' +
+        '<label class="check-option"><input type="radio" name="provider" value="MONCASH" checked required> MonCash <small>[SANDBOX / TEST MODE]</small></label>' +
+        '<label class="check-option"><input type="radio" name="provider" value="NATCASH" required> NatCash <small>[SANDBOX / TEST MODE]</small></label></fieldset>' +
+        '<label>Recharge de démonstration (unités mineures)<input name="amountMinor" type="number" min="1" value="' + escapeHtml(String(estimated > availableMinor ? estimated - availableMinor : estimated)) + '" required></label>' +
         '<button class="button button-secondary button-wide" type="submit">Recharger [SANDBOX / TEST MODE]</button></form>' +
         '<button id="confirm-checkout" class="button button-primary button-wide" type="button" ' + (availableMinor < estimated ? 'disabled' : '') + '>Bloquer les fonds et continuer</button>' +
         '<small>Les fonds sont réservés en séquestre jusqu’à la clôture.</small></aside></section>';
       view.querySelector('#topup-form').addEventListener('submit', async function (event) {
         event.preventDefault();
         try {
-          var amountMinor = String(new FormData(event.currentTarget).get('amountMinor'));
+          var formData = new FormData(event.currentTarget);
+          var amountMinor = String(formData.get('amountMinor'));
+          var provider = String(formData.get('provider'));
           await request(API + '/wallet/simulate-topup', {
             method: 'POST',
-            body: { amountMinor: amountMinor, currency: intent.currency, idempotencyKey: global.crypto.randomUUID() },
+            body: {
+              amountMinor: amountMinor,
+              currency: intent.currency,
+              provider: provider,
+              idempotencyKey: global.crypto.randomUUID(),
+            },
           });
           notify('[SANDBOX / TEST MODE] Solde de démonstration rechargé.');
           renderCheckout(intentId, routeVersion);
@@ -510,6 +520,7 @@
         try {
           var result = await request(API + '/intents/' + encodeURIComponent(intentId) + '/checkout', { method: 'POST', body: {} });
           localStorage.setItem('balart_last_room_token', result.roomToken);
+          localStorage.setItem('balart_resume_pin_' + result.sessionId, result.resumePin);
           navigate('/dashboard/' + user.role.toLowerCase() + '?session=' + encodeURIComponent(result.sessionId));
         } catch (error) { notify(error.message, true); }
       });
@@ -695,6 +706,21 @@
     return JSON.parse(new TextDecoder().decode(bytes));
   }
 
+  async function reconnectRoom(sessionId) {
+    var pin = localStorage.getItem('balart_resume_pin_' + sessionId);
+    if (!pin) {
+      var recovery = await request(API + '/sessions/' + encodeURIComponent(sessionId) + '/resume-pin');
+      pin = recovery.resumePin;
+    }
+    var resumed = await request(API + '/sessions/' + encodeURIComponent(sessionId) + '/resume', {
+      method: 'POST',
+      body: { pin: pin },
+    });
+    localStorage.setItem('balart_resume_pin_' + sessionId, resumed.resumePin);
+    localStorage.setItem('balart_last_room_token', resumed.roomToken);
+    navigate('/room/' + encodeURIComponent(resumed.roomToken), true);
+  }
+
   async function renderRoom(roomToken, version) {
     if (!user || !token()) {
       navigate('/auth?redirect=' + encodeURIComponent(global.location.pathname), true);
@@ -719,13 +745,19 @@
           skipAuth: true,
         });
       }
+      var pinResponse = await request(API + '/sessions/' + encodeURIComponent(sessionId) + '/resume-pin');
+      var resumePin = pinResponse.resumePin;
+      localStorage.setItem('balart_resume_pin_' + sessionId, resumePin);
+      if (version !== routeVersion) return;
       view.innerHTML = '<section class="page-hero room-heading"><span class="market-eyebrow">SESSION SÉCURISÉE</span><h1>Votre salle.</h1>' +
-        '<p>La session et la signalisation sont protégées par un jeton d’accès.</p><span id="room-network" class="state-chip">Connexion…</span> ' +
+        '<p>PIN de reprise : <strong>' + escapeHtml(resumePin) + '</strong> — gardez-le pour reconnecter cette session.</p>' +
+        '<span id="room-network" class="state-chip">Connexion…</span> ' +
         '<span id="room-state" class="state-chip">' + escapeHtml(state.state) + '</span></section>' +
         '<section class="room-layout"><div><div class="room-video-grid"><div class="video-box"><video id="remote-video" autoplay playsinline></video><span>Interlocuteur</span></div>' +
         '<div class="video-box"><video id="local-video" autoplay playsinline muted></video><span>Vous</span></div></div>' +
         '<div class="room-controls"><strong id="room-timer">00:00</strong><button id="mic-toggle" class="button button-secondary" type="button">Couper le micro</button>' +
         '<button id="camera-toggle" class="button button-secondary" type="button">Couper la caméra</button>' +
+        '<button id="resume-session" class="button button-secondary" type="button">Reconnexion sécurisée (PIN)</button>' +
         '<button id="finish-session" class="button button-danger" type="button" ' +
         (state.state !== 'IN_PROGRESS' ? 'disabled' : '') + '>Terminer la session</button></div>' +
         '<div class="network-info" id="network-quality">Qualité réseau : mesure en cours</div></div>' +
@@ -792,6 +824,11 @@
           notify('Notes enregistrées.');
         } catch (error) { notify(error.message, true); }
       });
+      view.querySelector('#resume-session').addEventListener('click', async function () {
+        try {
+          await reconnectRoom(sessionId);
+        } catch (error) { notify(error.message, true); }
+      });
       view.querySelector('#finish-session').addEventListener('click', async function () {
         if (!global.confirm('Terminer cette session maintenant ?')) return;
         try {
@@ -812,6 +849,13 @@
       });
     } catch (error) {
       if (version === routeVersion) {
+        if (/Jeton de salle invalide|expiré/.test(error.message)
+          && localStorage.getItem('balart_resume_pin_' + sessionId)) {
+          try {
+            await reconnectRoom(sessionId);
+            return;
+          } catch (resumeError) { notify(resumeError.message, true); }
+        }
         try {
           var recap = await request(API + '/sessions/' + encodeURIComponent(sessionId) + '/recap');
           if (['COMPLETED', 'CANCELLED', 'DISPUTED'].includes(recap.state)) {
@@ -843,6 +887,21 @@
   async function initMediaRoom(roomToken, sessionId) {
     var status = view.querySelector('#room-network');
     try {
+      var rtcConfiguration = {
+        iceServers: [
+          { urls: 'stun:stun.l.google.com:19302' },
+          { urls: 'stun:stun1.l.google.com:19302' },
+        ],
+      };
+      try {
+        var configuredRtc = await request(API + '/sessions/' + encodeURIComponent(sessionId) + '/rtc-config');
+        if (!Array.isArray(configuredRtc.iceServers) || !configuredRtc.iceServers.length) {
+          throw new Error('Configuration ICE vide.');
+        }
+        rtcConfiguration = configuredRtc;
+      } catch (rtcError) {
+        notify('TURN 4G indisponible; tentative avec STUN gratuit. ' + rtcError.message, true);
+      }
       try {
         roomMedia = await navigator.mediaDevices.getUserMedia({ audio: true, video: true });
       } catch (videoError) {
@@ -850,9 +909,7 @@
       }
       if (!view.querySelector('#local-video')) return stopRoomMedia();
       view.querySelector('#local-video').srcObject = roomMedia;
-      activePeer = new RTCPeerConnection({
-        iceServers: [{ urls: 'stun:stun.l.google.com:19302' }, { urls: 'stun:stun1.l.google.com:19302' }],
-      });
+      activePeer = new RTCPeerConnection(rtcConfiguration);
       roomMedia.getTracks().forEach(function (track) { activePeer.addTrack(track, roomMedia); });
       activePeer.ontrack = function (event) {
         var remote = view.querySelector('#remote-video');
@@ -906,6 +963,9 @@
         }
       });
       activeRoomSocket.addEventListener('error', function () { if (status) status.textContent = 'Signalisation indisponible'; });
+      activeRoomSocket.addEventListener('close', function () {
+        if (status && view.querySelector('#room-state')) status.textContent = 'Connexion interrompue — utilisez le PIN de reprise.';
+      });
     } catch (error) {
       if (status) status.textContent = 'Audio/vidéo indisponible';
       var quality = view.querySelector('#network-quality');
@@ -926,6 +986,7 @@
     try {
       var recap = await request(API + '/sessions/' + encodeURIComponent(sessionId) + '/recap');
       if (version !== routeVersion) return;
+      localStorage.removeItem('balart_resume_pin_' + sessionId);
       view.innerHTML = '<section class="recap-page"><span class="market-eyebrow">SESSION CLÔTURÉE</span><h1>Merci pour votre confiance.</h1>' +
         '<article class="receipt-card"><div class="receipt-head"><strong>Bal’art Connect</strong><span>Reçu de session</span></div>' +
         '<div class="summary-row"><span>Identifiant</span><strong>' + escapeHtml(recap.sessionId) + '</strong></div>' +
@@ -933,11 +994,34 @@
         '<div class="summary-row"><span>Montant total</span><strong>' + formatMinor(recap.grossMinor, recap.currency) + '</strong></div>' +
         '<div class="summary-row"><span>Commission plateforme</span><strong>' + formatMinor(recap.commissionMinor, recap.currency) + '</strong></div>' +
         '<div class="summary-row"><span>Revenu net interprète</span><strong>' + formatMinor(recap.interpreterMinor, recap.currency) + '</strong></div>' +
+        (recap.receiptHash ? '<div class="summary-row"><span>Code de vérification</span><strong>' + escapeHtml(recap.receiptVerificationId) + '</strong></div>' +
+          '<div class="summary-row"><span>HMAC-SHA-256 du reçu</span><strong>' + escapeHtml(recap.receiptHash) + '</strong></div>' +
+          '<p id="receipt-verification" class="sandbox-note">Vérifiez l’intégrité du reçu en ligne.</p>' +
+          '<button class="button button-secondary" type="button" id="verify-receipt">Vérifier l’authenticité du reçu</button>' :
+          '<p class="sandbox-note">Aucun reçu vérifiable : la session a été annulée avant son démarrage.</p>') +
         '<p class="sandbox-note">' + escapeHtml(recap.paymentModeLabel) + '</p><button class="button button-secondary" type="button" id="print-receipt">Télécharger / imprimer le reçu</button></article>' +
         (user && user.role === 'CLIENT' && !recap.review ? '<form id="review-form" class="review-form"><h2>Évaluez cette session</h2><label>Note<select name="rating"><option value="5">5 — Excellent</option><option value="4">4 — Très bien</option><option value="3">3 — Bien</option><option value="2">2 — À améliorer</option><option value="1">1 — Insuffisant</option></select></label><label>Commentaire<textarea name="comment" maxlength="2000"></textarea></label><button class="button button-primary">Envoyer mon avis vérifié</button></form>' : '') +
         '<div class="recap-actions"><a class="button button-primary" href="/explore" data-route="/explore">Réserver à nouveau</a>' +
         '<a class="button button-secondary" href="/dashboard/' + user.role.toLowerCase() + '" data-route="/dashboard/' + user.role.toLowerCase() + '">Retour au tableau de bord</a></div></section>';
       view.querySelector('#print-receipt').addEventListener('click', function () { global.print(); });
+      var verifyButton = view.querySelector('#verify-receipt');
+      if (verifyButton) verifyButton.addEventListener('click', async function () {
+        var resultNode = view.querySelector('#receipt-verification');
+        verifyButton.disabled = true;
+        try {
+          var verification = await request(API + '/receipts/' + encodeURIComponent(sessionId) +
+            '/verify/' + encodeURIComponent(recap.receiptHash));
+          resultNode.textContent = verification.verified
+            ? 'Reçu authentique · ' + verification.verificationId
+            : 'Reçu non vérifié.';
+          resultNode.classList.toggle('is-error', !verification.verified);
+        } catch (error) {
+          resultNode.textContent = 'Vérification indisponible : ' + error.message;
+          resultNode.classList.add('is-error');
+        } finally {
+          verifyButton.disabled = false;
+        }
+      });
       var reviewForm = view.querySelector('#review-form');
       if (reviewForm) reviewForm.addEventListener('submit', async function (event) {
         event.preventDefault();
@@ -1006,6 +1090,9 @@
         }, 15000);
       }
       if (message.type === 'platform:session_incoming') {
+        if (message.resumePin && message.sessionId) {
+          localStorage.setItem('balart_resume_pin_' + message.sessionId, message.resumePin);
+        }
         notify('Nouvel appel instantané · ' + message.mode.replace('_', ' '));
         var banner = document.getElementById('incoming-call-banner');
         if (banner) {

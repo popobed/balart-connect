@@ -729,6 +729,7 @@ app.post('/api/platform/intents/:id/checkout', platformAuth, requirePlatformRole
       broadcast({
         type: 'platform:session_incoming',
         sessionId: result.sessionId,
+        resumePin: result.resumePin,
         interpreterId: intent.interpreterId,
         mode: intent.mode,
         ts: Date.now(),
@@ -745,6 +746,12 @@ app.post('/api/platform/sessions/:id/accept', platformAuth, requirePlatformRole(
   platformHandler((req) => platform.transitionSession(req.params.id, req.platformUser.id, 'RINGING')));
 app.post('/api/platform/sessions/:id/room-token', platformAuth,
   platformHandler((req) => platform.issueRoomToken(req.platformUser.id, req.params.id)));
+app.get('/api/platform/sessions/:id/resume-pin', platformAuth,
+  platformHandler((req) => platform.getSessionResumePin(req.platformUser.id, req.params.id)));
+app.post('/api/platform/sessions/:id/resume', platformAuth,
+  platformHandler((req) => platform.resumeRoom(req.platformUser.id, req.params.id, req.body && req.body.pin)));
+app.get('/api/platform/sessions/:id/rtc-config', platformAuth,
+  platformHandler((req) => platform.getRtcConfiguration(req.platformUser.id, req.params.id)));
 app.post('/api/platform/sessions/:id/start', platformAuth, requirePlatformRole('CLIENT', 'INTERPRETER', 'ENTERPRISE'),
   platformHandler((req) => platform.transitionSession(req.params.id, req.platformUser.id, 'IN_PROGRESS')));
 app.post('/api/platform/sessions/:id/extend-escrow', platformAuth, requirePlatformRole('CLIENT', 'ENTERPRISE'),
@@ -759,6 +766,8 @@ app.post('/api/platform/sessions/:id/reviews', platformAuth, requirePlatformRole
   platformHandler((req) => platform.submitReview(req.platformUser.id, req.params.id, req.body || {}), 201));
 app.get('/api/platform/sessions/:id/recap', platformAuth,
   platformHandler((req) => platform.getRecap(req.platformUser.id, req.params.id)));
+app.get('/api/platform/receipts/:sessionId/verify/:hash',
+  platformHandler((req) => platform.verifyReceipt(req.params.sessionId, req.params.hash)));
 
 app.get('/api/platform/room/:id', platformRoomAuth,
   platformHandler((req) => platform.getRoomState(req.platformUser.id, req.params.id)));
@@ -1170,13 +1179,6 @@ app.get('/api/webrtc/ice-config', (req, res) => {
     { urls: 'stun:stun.l.google.com:19302' },
     { urls: 'stun:stun1.l.google.com:19302' },
   ];
-  const turnUrls = String(process.env.TURN_URLS || process.env.TURN_URL || '').split(/[,;]/).map(v => v.trim()).filter(Boolean);
-  if (turnUrls.length) {
-    const turn = { urls: turnUrls };
-    if (process.env.TURN_USERNAME) turn.username = process.env.TURN_USERNAME;
-    if (process.env.TURN_CREDENTIAL) turn.credential = process.env.TURN_CREDENTIAL;
-    iceServers.push(turn);
-  }
   res.json({ iceServers, public_base_url: publicBaseUrl(req), wss: publicBaseUrl(req).replace(/^http/, 'ws') + '/ws' });
 });
 

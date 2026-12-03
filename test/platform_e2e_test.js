@@ -73,6 +73,10 @@ process.env.NODE_ENV = 'test';
 process.env.PAYMENT_MODE = 'sandbox';
 process.env.ENABLE_PAYMENT_SIMULATION = 'true';
 process.env.JWT_SECRET = 'balart-platform-e2e-secret';
+process.env.TURN_URL = '';
+process.env.TURN_URLS = '';
+process.env.TURN_USERNAME = '';
+process.env.TURN_CREDENTIAL = '';
 delete process.env.PLATFORM_ADMIN_EMAIL;
 delete process.env.PLATFORM_ADMIN_HANDLE;
 delete process.env.PLATFORM_ADMIN_PASSWORD;
@@ -95,6 +99,11 @@ async function runJourney() {
   assert.match(indexHtml, /id="marketplace-view"/);
   const marketplaceJs = fs.readFileSync(path.join(root, 'public', 'marketplace.js'), 'utf8');
   assert.match(marketplaceJs, /id="quick-search"/);
+  assert.match(marketplaceJs, /value="MONCASH"/);
+  assert.match(marketplaceJs, /value="NATCASH"/);
+  assert.match(marketplaceJs, /rtc-config/);
+  assert.match(marketplaceJs, /resume-pin/);
+  assert.match(marketplaceJs, /receiptHash/);
 
   await platform.initialize();
 
@@ -151,13 +160,35 @@ async function runJourney() {
   const topup = await platform.simulateTopup(client.id, {
     amountMinor: intent.estimatedMinor,
     currency: intent.currency,
+    provider: 'MONCASH',
     idempotencyKey: 'e2e-topup-' + crypto.randomUUID(),
   });
   assert.equal(topup.modeLabel, '[SANDBOX / TEST MODE]');
+  assert.equal(topup.provider, 'MONCASH_SANDBOX');
+  const natcashTopup = await platform.simulateTopup(client.id, {
+    amountMinor: '1',
+    currency: intent.currency,
+    provider: 'NATCASH',
+    idempotencyKey: 'e2e-natcash-' + crypto.randomUUID(),
+  });
+  assert.equal(natcashTopup.provider, 'NATCASH_SANDBOX');
+  await assert.rejects(
+    platform.simulateTopup(client.id, {
+      amountMinor: intent.estimatedMinor,
+      currency: intent.currency,
+      provider: 'UNKNOWN',
+      idempotencyKey: 'e2e-invalid-provider-' + crypto.randomUUID(),
+    }),
+    /Moyen de paiement sandbox invalide/
+  );
 
   const checkout = await platform.checkout(client.id, intentId);
   assert.equal(checkout.state, 'ESCROW_FUNDED');
   assert.ok(checkout.roomToken);
+  assert.match(checkout.resumePin, /^\d{6}$/);
+  assert.equal((await platform.getSessionResumePin(interpreter.id, checkout.sessionId)).resumePin, checkout.resumePin);
+  await assert.rejects(platform.resumeRoom(client.id, checkout.sessionId, '000000'), /PIN de reprise invalide/);
+  await assert.rejects(platform.getSessionResumePin(adminId, checkout.sessionId), /Session introuvable/);
 
   await assert.rejects(
     platform.transitionSession(checkout.sessionId, interpreter.id, 'IN_PROGRESS'),
@@ -170,6 +201,32 @@ async function runJourney() {
   const roomUser = await platform.authorizeRoomToken(roomClaims, roomToken.roomToken);
   assert.equal(roomUser.sessionId, checkout.sessionId);
   assert.equal((await platform.getRoomState(client.id, checkout.sessionId)).state, 'IN_PROGRESS');
+  const startedAt = (await platform.getRoomState(client.id, checkout.sessionId)).startedAt;
+  const resumedRoom = await platform.resumeRoom(client.id, checkout.sessionId, checkout.resumePin);
+  assert.ok(resumedRoom.roomToken);
+  assert.equal((await platform.getRoomState(client.id, checkout.sessionId)).startedAt, startedAt);
+
+  const fallbackRtc = await platform.getRtcConfiguration(client.id, checkout.sessionId);
+  await assert.rejects(platform.getRtcConfiguration(adminId, checkout.sessionId), /Salle introuvable/);
+  assert.deepEqual(fallbackRtc.iceServers.map((server) => server.urls), [
+    'stun:stun.l.google.com:19302',
+    'stun:stun1.l.google.com:19302',
+  ]);
+  process.env.TURN_URL = 'turn:turn.example.test:3478';
+  process.env.TURN_USERNAME = 'e2e-user';
+  process.env.TURN_CREDENTIAL = 'e2e-credential';
+  const turnRtc = await platform.getRtcConfiguration(interpreter.id, checkout.sessionId);
+  assert.equal(turnRtc.iceServers[2].urls[0], 'turn:turn.example.test:3478');
+  assert.equal(turnRtc.iceServers[2].username, 'e2e-user');
+  assert.equal(turnRtc.iceServers[2].credential, 'e2e-credential');
+  process.env.TURN_CREDENTIAL = '';
+  await assert.rejects(platform.getRtcConfiguration(client.id, checkout.sessionId), /Configuration TURN incomplète/);
+  process.env.TURN_CREDENTIAL = 'e2e-credential';
+  process.env.TURN_URL = 'https://not-a-turn-server.example.test';
+  await assert.rejects(platform.getRtcConfiguration(client.id, checkout.sessionId), /Configuration TURN incomplète/);
+  process.env.TURN_URL = '';
+  process.env.TURN_USERNAME = '';
+  process.env.TURN_CREDENTIAL = '';
 
   await platform.postMessage(client.id, checkout.sessionId, 'Test de chat persistant.');
   assert.equal((await platform.listMessages(interpreter.id, checkout.sessionId)).length, 1);
@@ -186,6 +243,16 @@ async function runJourney() {
     BigInt(recap.grossMinor)
   );
   assert.equal(recap.paymentModeLabel, '[SANDBOX / TEST MODE]');
+  assert.match(recap.receiptHash, /^[a-f0-9]{64}$/);
+  assert.equal(recap.receiptVerificationId, recap.receiptHash.slice(0, 16).toUpperCase());
+  assert.equal((await platform.verifyReceipt(checkout.sessionId, recap.receiptHash)).verified, true);
+  assert.equal((await platform.verifyReceipt(checkout.sessionId, '0'.repeat(64))).verified, false);
+  await platformDb.run('UPDATE sessions SET gross_minor=? WHERE id=?', [
+    (BigInt(recap.grossMinor) + 1n).toString(),
+    checkout.sessionId,
+  ]);
+  assert.equal((await platform.verifyReceipt(checkout.sessionId, recap.receiptHash)).verified, false);
+  await platformDb.run('UPDATE sessions SET gross_minor=? WHERE id=?', [recap.grossMinor, checkout.sessionId]);
 
   await platform.submitReview(client.id, checkout.sessionId, {
     rating: 5,

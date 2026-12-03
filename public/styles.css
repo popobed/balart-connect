@@ -845,6 +845,8 @@ body.marketplace-v2-enabled {
 #market-auth-form legend { font-size: 11px; color: #777; }
 .check-option { display: flex !important; align-items: center; gap: 6px !important; font-size: 11px !important; }
 .check-option input { width: auto !important; min-height: auto !important; }
+.checkout-payment-method { border: 1px solid #e3e3e6; border-radius: 12px; display: grid; gap: 8px; padding: 12px; }
+.checkout-payment-method legend { color: #777; font-size: 11px; }
 .form-feedback { color: #a52c39; background: #fff0f1; padding: 10px; border-radius: 9px; font-size: 12px; }
 .sandbox-note { color: #805d19; background: #fff7df; border: 1px solid #f3e5b7; border-radius: 10px; padding: 11px 13px; line-height: 1.5; font-size: 11px; }
 .checkout-layout { display: grid; grid-template-columns: minmax(0,1.3fr) minmax(280px,.7fr); gap: 24px; padding: 64px 0; }

@@ -51,6 +51,29 @@ function stableJson(value) {
   return JSON.stringify(value);
 }
 
+function getResumePin(sessionId) {
+  const digest = crypto.createHmac('sha256', SESSION_SECRET).update(`resume-pin:${sessionId}`).digest('hex');
+  return String(BigInt(`0x${digest}`) % 1000000n).padStart(6, '0');
+}
+
+function createReceiptHash(session) {
+  const payload = {
+    sessionId: session.id,
+    endedAt: new Date(session.ended_at).toISOString(),
+    durationSeconds: Number(session.duration_seconds),
+    grossMinor: String(session.gross_minor),
+    commissionMinor: String(session.commission_minor),
+    interpreterMinor: String(session.interpreter_minor),
+    currency: session.currency,
+  };
+  return crypto.createHmac('sha256', SESSION_SECRET).update(stableJson(payload)).digest('hex');
+}
+
+function equalHex(left, right) {
+  if (!/^[a-f0-9]{64}$/i.test(left) || !/^[a-f0-9]{64}$/i.test(right)) return false;
+  return crypto.timingSafeEqual(Buffer.from(left, 'hex'), Buffer.from(right, 'hex'));
+}
+
 async function writeAudit(tx, actorId, action, targetType, targetId, details) {
   if (db.isPostgres) await tx.run('SELECT pg_advisory_xact_lock(740201)', []);
   const previous = await tx.get('SELECT entry_hash FROM audit_log ORDER BY id DESC LIMIT 1', []);
@@ -215,6 +238,11 @@ async function simulateTopup(userId, input) {
   if (amount <= 0n) throw new PlatformError(400, 'Le montant doit être supérieur à zéro', 'INVALID_INPUT');
   const currency = assertCurrency(input.currency);
   const idempotencyKey = assertIdempotencyKey(input.idempotencyKey);
+  const requestedProvider = String(input.provider || 'SANDBOX').toUpperCase();
+  if (!['SANDBOX', 'MONCASH', 'NATCASH'].includes(requestedProvider)) {
+    throw new PlatformError(400, 'Moyen de paiement sandbox invalide', 'INVALID_INPUT');
+  }
+  const provider = requestedProvider === 'SANDBOX' ? 'SIMULATION' : `${requestedProvider}_SANDBOX`;
 
   return db.transaction(async (tx) => {
     const existing = await tx.get('SELECT * FROM payment_events WHERE idempotency_key=?', [idempotencyKey]);
@@ -225,6 +253,7 @@ async function simulateTopup(userId, input) {
         status: existing.status,
         amountMinor: String(existing.amount_minor),
         currency: existing.currency,
+        provider: existing.provider,
         modeLabel: '[SANDBOX / TEST MODE]',
         duplicate: true,
       };
@@ -234,7 +263,7 @@ async function simulateTopup(userId, input) {
     const paymentInsert = await tx.run(
       `INSERT INTO payment_events (id,user_id,amount_minor,currency,provider,status,idempotency_key)
        VALUES (?,?,?,?,?,?,?) ON CONFLICT (idempotency_key) DO NOTHING`,
-      [eventId, userId, amount.toString(), currency, 'SIMULATION', 'SIMULATED', idempotencyKey]
+      [eventId, userId, amount.toString(), currency, provider, 'SIMULATED', idempotencyKey]
     );
     if (!paymentInsert.changes) {
       const duplicate = await tx.get('SELECT * FROM payment_events WHERE idempotency_key=?', [idempotencyKey]);
@@ -244,19 +273,23 @@ async function simulateTopup(userId, input) {
         status: duplicate.status,
         amountMinor: String(duplicate.amount_minor),
         currency: duplicate.currency,
+        provider: duplicate.provider,
         modeLabel: '[SANDBOX / TEST MODE]',
         duplicate: true,
       };
     }
     await tx.run('UPDATE wallet_accounts SET balance_minor=balance_minor+? WHERE id=?', [amount.toString(), available.id]);
     await addLedgerEntry(tx, available.id, null, 'SIMULATED_TOPUP', amount, `topup:${idempotencyKey}`);
-    await writeAudit(tx, userId, 'WALLET_TOPUP_SIMULATED', 'payment', eventId, { amountMinor: amount.toString(), currency });
+    await writeAudit(tx, userId, 'WALLET_TOPUP_SIMULATED', 'payment', eventId, {
+      amountMinor: amount.toString(), currency, provider,
+    });
     const wallet = await tx.get('SELECT balance_minor FROM wallet_accounts WHERE id=?', [available.id]);
     return {
       paymentId: eventId,
       status: 'SIMULATED',
       amountMinor: amount.toString(),
       currency,
+      provider,
       balanceMinor: String(wallet.balance_minor),
       modeLabel: '[SANDBOX / TEST MODE]',
       duplicate: false,
@@ -510,6 +543,7 @@ async function checkout(clientId, intentId) {
     if (availableBalance < amount) throw new PlatformError(402, 'Solde insuffisant : rechargez le portefeuille avant de réserver', 'INSUFFICIENT_FUNDS');
 
     const sessionId = crypto.randomUUID();
+    const resumePin = getResumePin(sessionId);
     const roomToken = jwt.sign({
       type: 'room',
       sub: clientId,
@@ -542,6 +576,7 @@ async function checkout(clientId, intentId) {
       sessionId,
       state,
       roomToken,
+      resumePin,
       amountMinor: amount.toString(),
       currency: intent.currency,
       paymentModeLabel: '[SANDBOX / TEST MODE]',
@@ -610,7 +645,7 @@ async function extendEscrow(clientId, sessionId, input) {
     const lock = db.isPostgres ? ' FOR UPDATE' : '';
     const session = await tx.get(`SELECT * FROM sessions WHERE id=?${lock}`, [sessionId]);
     if (!session || session.client_id !== clientId) throw new PlatformError(404, 'Session introuvable', 'SESSION_NOT_FOUND');
-    if (!['ESCROW_FUNDED', 'RINGING', 'IN_PROGRESS'].includes(session.state)) {
+    if (!['ESCROW_FUNDED', 'IN_PROGRESS'].includes(session.state)) {
       throw new PlatformError(409, 'La session n’accepte plus de fonds', 'SESSION_CLOSED');
     }
     const { available, escrow } = await getWalletAccounts(tx, clientId, session.currency);
@@ -714,7 +749,7 @@ async function issueRoomToken(userId, sessionId) {
     if (!session || (session.client_id !== userId && session.interpreter_id !== userId)) {
       throw new PlatformError(404, 'Session introuvable', 'SESSION_NOT_FOUND');
     }
-    if (!['ESCROW_FUNDED', 'IN_PROGRESS'].includes(session.state)) {
+    if (!['ESCROW_FUNDED', 'RINGING', 'IN_PROGRESS'].includes(session.state)) {
       throw new PlatformError(409, 'La session n’autorise pas encore la signalisation WebRTC', 'ROOM_STATE_BLOCKED');
     }
     const roomToken = jwt.sign({
@@ -735,8 +770,62 @@ async function issueRoomToken(userId, sessionId) {
   });
 }
 
+async function getSessionResumePin(userId, sessionId) {
+  const session = await db.get('SELECT id,client_id,interpreter_id,state FROM sessions WHERE id=?', [sessionId]);
+  if (!session || (session.client_id !== userId && session.interpreter_id !== userId)) {
+    throw new PlatformError(404, 'Session introuvable', 'SESSION_NOT_FOUND');
+  }
+  if (!['ESCROW_FUNDED', 'RINGING', 'IN_PROGRESS'].includes(session.state)) {
+    throw new PlatformError(409, 'La session n’est plus active', 'SESSION_CLOSED');
+  }
+  return { sessionId: session.id, resumePin: getResumePin(session.id), state: session.state };
+}
+
+async function resumeRoom(userId, sessionId, suppliedPin) {
+  const recovery = await getSessionResumePin(userId, sessionId);
+  const actual = Buffer.from(String(suppliedPin || '').trim());
+  const expected = Buffer.from(recovery.resumePin);
+  if (actual.length !== expected.length || !/^\d{6}$/.test(actual.toString())
+    || !crypto.timingSafeEqual(actual, expected)) {
+    throw new PlatformError(403, 'PIN de reprise invalide', 'INVALID_RESUME_PIN');
+  }
+  const room = await issueRoomToken(userId, sessionId);
+  return { ...room, resumePin: recovery.resumePin };
+}
+
+async function getRtcConfiguration(userId, sessionId) {
+  const state = await getRoomState(userId, sessionId);
+  if (!['ESCROW_FUNDED', 'RINGING', 'IN_PROGRESS'].includes(state.state)) {
+    throw new PlatformError(409, 'La session n’est plus active', 'SESSION_CLOSED');
+  }
+  const iceServers = [
+    { urls: 'stun:stun.l.google.com:19302' },
+    { urls: 'stun:stun1.l.google.com:19302' },
+  ];
+  const turnUrls = String(process.env.TURN_URL || process.env.TURN_URLS || '')
+    .split(/[,;]/).map((value) => value.trim()).filter(Boolean);
+  if (turnUrls.length) {
+    if (turnUrls.some((url) => !/^turns?:/i.test(url))
+      || !String(process.env.TURN_USERNAME || '').trim()
+      || !String(process.env.TURN_CREDENTIAL || '').trim()) {
+      throw new PlatformError(503, 'Configuration TURN incomplète : vérifiez TURN_URL, TURN_USERNAME et TURN_CREDENTIAL', 'TURN_CONFIG_INVALID');
+    }
+    iceServers.push({
+      urls: turnUrls,
+      username: process.env.TURN_USERNAME,
+      credential: process.env.TURN_CREDENTIAL,
+    });
+  }
+  return { iceServers };
+}
+
 async function buildRecap(tx, session) {
   const review = await tx.get('SELECT rating,comment FROM reviews WHERE session_id=?', [session.id]);
+  let receiptHash = session.ended_at ? session.receipt_hash : null;
+  if (session.ended_at && !receiptHash) {
+    receiptHash = createReceiptHash(session);
+    await tx.run('UPDATE sessions SET receipt_hash=? WHERE id=?', [receiptHash, session.id]);
+  }
   return {
     sessionId: session.id,
     state: session.state,
@@ -746,6 +835,8 @@ async function buildRecap(tx, session) {
     interpreterMinor: String(session.interpreter_minor),
     currency: session.currency,
     paymentModeLabel: '[SANDBOX / TEST MODE]',
+    receiptVerificationId: receiptHash ? receiptHash.slice(0, 16).toUpperCase() : null,
+    receiptHash,
     review: review || null,
   };
 }
@@ -998,17 +1089,30 @@ async function getRecap(userId, sessionId) {
   if (!session || (session.client_id !== userId && session.interpreter_id !== userId)) {
     throw new PlatformError(404, 'Récapitulatif introuvable', 'SESSION_NOT_FOUND');
   }
-  const review = await db.get('SELECT rating,comment FROM reviews WHERE session_id=?', [sessionId]);
+  return buildRecap(db, session);
+}
+
+async function verifyReceipt(sessionId, suppliedHash) {
+  const session = await db.get('SELECT * FROM sessions WHERE id=?', [sessionId]);
+  if (!session) throw new PlatformError(404, 'Reçu introuvable', 'RECEIPT_NOT_FOUND');
+  if (!session.ended_at) return { verified: false };
+  const expectedHash = createReceiptHash(session);
+  if (session.receipt_hash && !equalHex(session.receipt_hash, expectedHash)) {
+    return { verified: false };
+  }
+  if (!session.receipt_hash) {
+    await db.run('UPDATE sessions SET receipt_hash=? WHERE id=?', [expectedHash, session.id]);
+  }
+  if (!equalHex(String(suppliedHash || ''), expectedHash)) return { verified: false };
   return {
-    sessionId,
+    verified: true,
+    sessionId: session.id,
+    verificationId: expectedHash.slice(0, 16).toUpperCase(),
     state: session.state,
+    endedAt: new Date(session.ended_at).toISOString(),
     durationSeconds: Number(session.duration_seconds),
     grossMinor: String(session.gross_minor),
-    commissionMinor: String(session.commission_minor),
-    interpreterMinor: String(session.interpreter_minor),
     currency: session.currency,
-    paymentModeLabel: '[SANDBOX / TEST MODE]',
-    review: review || null,
   };
 }
 
@@ -1037,7 +1141,7 @@ async function authorizeRoomToken(decoded, token) {
   if (!session || session.client_id !== decoded.clientId || session.interpreter_id !== decoded.interpreterId) {
     throw new PlatformError(401, 'Jeton de salle invalide', 'INVALID_ROOM_TOKEN');
   }
-  if (!['ESCROW_FUNDED', 'IN_PROGRESS'].includes(session.state)) {
+  if (!['ESCROW_FUNDED', 'RINGING', 'IN_PROGRESS'].includes(session.state)) {
     throw new PlatformError(409, 'La session n’autorise pas encore la signalisation WebRTC', 'ROOM_STATE_BLOCKED');
   }
   if (decoded.sub !== decoded.clientId && decoded.sub !== decoded.interpreterId) {
@@ -1144,6 +1248,9 @@ module.exports = {
   extendEscrow,
   completeSession,
   issueRoomToken,
+  getSessionResumePin,
+  resumeRoom,
+  getRtcConfiguration,
   submitReview,
   setPresence,
   setAvailability,
@@ -1154,6 +1261,7 @@ module.exports = {
   updateCommission,
   listDashboard,
   getRecap,
+  verifyReceipt,
   getRoomState,
   authorizeRoomToken,
   listMessages,

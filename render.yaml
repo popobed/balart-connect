@@ -36,6 +36,8 @@ services:
         sync: false
       - key: TURSO_AUTH_TOKEN
         sync: false
+      - key: TURN_URL
+        sync: false
       - key: TURN_URLS
         sync: false
       - key: TURN_USERNAME
