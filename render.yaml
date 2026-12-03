@@ -4,7 +4,7 @@ services:
     runtime: node
     plan: free
     region: virginia
-    buildCommand: npm ci && npm run build:native
+    buildCommand: npm ci && npm run build:native && npm run build
     startCommand: node server.js
     healthCheckPath: /api/public/sla
     envVars:
@@ -18,13 +18,29 @@ services:
         value: sandbox
       - key: NATCASH_MODE
         value: sandbox
+      - key: ENABLE_PAYMENT_SIMULATION
+        value: "false"
+      - key: ENABLE_DEMO_ACCOUNTS
+        value: "false"
       - key: PUBLIC_BASE_URL
         sync: false
       - key: JWT_SECRET
         generateValue: true
+      - key: DATABASE_URL
+        sync: false
+      - key: PGSSL_MODE
+        value: require
+      - key: PLATFORM_ADMIN_EMAIL
+        sync: false
+      - key: PLATFORM_ADMIN_HANDLE
+        sync: false
+      - key: PLATFORM_ADMIN_PASSWORD
+        sync: false
       - key: TURSO_DATABASE_URL
         sync: false
       - key: TURSO_AUTH_TOKEN
+        sync: false
+      - key: TURN_URL
         sync: false
       - key: TURN_URLS
         sync: false

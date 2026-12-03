@@ -1,0 +1,7 @@
+﻿{
+  "empire_code_path": "C:\\Users\\BEDIUS SYSTEM\\Documents\\AAA EMPIRE DE CODE",
+  "empire_automatisation_path": "C:\\Users\\BEDIUS SYSTEM\\Documents\\EMPIRE_D_AUTOMATISATION",
+  "compiler_path": "C:\\devkit\\w64devkit\\bin\\gcc.exe",
+  "target_app": "C:\\Users\\BEDIUS SYSTEM\\balart-connect",
+  "isolation_mode": "STRICT_ZERO_CONTAMINATION"
+}

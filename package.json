@@ -5,8 +5,11 @@
   "main": "server.js",
   "scripts": {
     "start": "node server.js",
+    "build": "node --check server.js && node --check platform-db.js && node --check platform-service.js && node --check src/lib/state-machine.js && node --check public/marketplace.js && node --check test/platform_e2e_test.js",
     "build:native": "node scripts/build-native.js",
     "pretest": "npm run build:native",
+    "test:module-a": "node test/module_a_test.js",
+    "test:module-b": "node test/platform_e2e_test.js",
     "test": "node test/master_test.js"
   },
   "license": "UNLICENSED",
@@ -19,6 +22,7 @@
     "express": "^4.19.2",
     "jsonwebtoken": "^9.0.2",
     "nodemailer": "^7.0.13",
+    "pg": "^8.13.1",
     "sqlite3": "^5.1.7",
     "ws": "^8.18.0"
   }
