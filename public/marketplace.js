@@ -90,14 +90,13 @@
   function updateNavigation() {
     var nav = document.getElementById('market-nav');
     var links = [
-      ['/', 'Accueil'],
-      ['/explore', 'Trouver un interprète'],
+      ['/explore', 'Catalogue'],
+      ['/enterprise', 'Entreprises'],
+      ['/apply-interpreter', 'Interprètes'],
     ];
     if (user) {
       links.push(['/dashboard/' + user.role.toLowerCase(), 'Mon espace']);
     }
-    if (user && user.role === 'ENTERPRISE') links.push(['/enterprise', 'Entreprise']);
-    if (!user || user.role === 'INTERPRETER') links.push(['/apply-interpreter', 'Rejoindre le réseau']);
     nav.innerHTML = links.map(function (item) { return routeLink(item[0], escapeHtml(item[1])); }).join('');
     var action = document.getElementById('market-auth-action');
     action.textContent = user ? 'Déconnexion · ' + user.handle : 'Connexion';
@@ -141,47 +140,179 @@
     }).join('');
   }
 
-  var languages = [['en', 'English'], ['fr', 'Français'], ['ht', 'Kreyòl'], ['es', 'Español']];
-  var specialties = [['medical', 'Médical'], ['legal', 'Juridique'], ['business', 'Business'], ['support', 'Support technique']];
+  var languages = [['en', 'EN · English'], ['fr', 'FR · Français'], ['ht', 'HT · Kreyòl'], ['es', 'ES · Español']];
+  var specialties = [['medical', 'Médical'], ['legal', 'Juridique'], ['business', 'Business'], ['support', 'Support']];
 
-  function renderHome() {
-    view.innerHTML = '<section class="market-hero">' +
-      '<div class="market-eyebrow">BAL’ART CONNECT · OPI / VRI</div>' +
-      '<h1>Les bons mots,<br><span>au bon moment.</span></h1>' +
-      '<p class="market-lead">Trouvez un interprète qualifié pour un appel immédiat ou réservez un créneau qui vous convient.</p>' +
+  function heroIllustration() {
+    return '<div class="hero-visual">' +
+      '<svg class="hero-room-art" viewBox="0 0 700 560" role="img" aria-labelledby="room-art-title room-art-desc">' +
+      '<title id="room-art-title">Salle vidéo d’interprétation Bal’Art Connect</title>' +
+      '<desc id="room-art-desc">Deux interprètes en visioconférence, une onde audio et des contrôles de session.</desc>' +
+      '<defs><linearGradient id="room-surface" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#f8faff"/><stop offset="1" stop-color="#dce6f6"/></linearGradient>' +
+      '<linearGradient id="room-video" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#d7e6f4"/><stop offset="1" stop-color="#b9c9dc"/></linearGradient>' +
+      '<linearGradient id="room-person" x1="0" y1="0" x2="0" y2="1"><stop stop-color="#f4c9a6"/><stop offset="1" stop-color="#bd7652"/></linearGradient>' +
+      '<filter id="room-shadow" x="-30%" y="-30%" width="160%" height="170%"><feDropShadow dx="0" dy="24" stdDeviation="22" flood-color="#28384d" flood-opacity=".16"/></filter></defs>' +
+      '<circle cx="602" cy="94" r="44" fill="#d8e6d9"/><circle cx="88" cy="450" r="58" fill="#e8e4f4"/>' +
+      '<g filter="url(#room-shadow)"><rect x="43" y="46" width="614" height="452" rx="34" fill="#fff"/>' +
+      '<rect x="64" y="67" width="406" height="350" rx="23" fill="url(#room-surface)"/>' +
+      '<path d="M66 281c75-48 141-17 204-39 65-22 126-83 200-42v194H66z" fill="#c8d8e8"/>' +
+      '<path d="M67 326c92-42 146 5 221-15 76-20 114-65 182-28v133H67z" fill="#a9bfd3"/>' +
+      '<circle cx="270" cy="189" r="66" fill="#edc19f"/><path d="M204 183c2-60 39-89 82-86 43 2 65 34 61 78-15-17-30-28-53-33-23 23-48 32-90 41z" fill="#303744"/>' +
+      '<path d="M151 378c10-77 57-122 119-122s112 45 122 122v39H151z" fill="#314c66"/>' +
+      '<path d="M252 257l18 30 18-30 20 17-38 64-39-64z" fill="#fff"/>' +
+      '<rect x="486" y="67" width="150" height="350" rx="22" fill="#1e2938"/>' +
+      '<rect x="500" y="82" width="122" height="240" rx="15" fill="#314457"/>' +
+      '<circle cx="561" cy="176" r="42" fill="#b8795b"/><path d="M519 171c1-40 24-61 51-59 30 2 43 24 40 56-13-8-24-18-36-20-17 14-32 19-55 23z" fill="#292a35"/>' +
+      '<path d="M511 308c6-53 24-82 51-82s47 29 53 82z" fill="#8e779e"/>' +
+      '<rect x="510" y="337" width="102" height="8" rx="4" fill="#637387"/><rect x="510" y="357" width="72" height="7" rx="3.5" fill="#536477"/>' +
+      '<rect x="64" y="432" width="572" height="45" rx="16" fill="#f7f8fa"/>' +
+      '<circle cx="92" cy="454" r="13" fill="#e8edf3"/><path d="M88 450v8m5-12v16m5-12v8" stroke="#64758a" stroke-width="2.5" stroke-linecap="round"/>' +
+      '<rect x="119" y="450" width="91" height="7" rx="3.5" fill="#c4ccd6"/><rect x="119" y="463" width="58" height="5" rx="2.5" fill="#d8dde4"/>' +
+      '<circle cx="548" cy="454" r="15" fill="#ea5b63"/><path d="M542 449l12 10m0-10-12 10" stroke="#fff" stroke-width="2" stroke-linecap="round"/>' +
+      '<circle cx="590" cy="454" r="15" fill="#26384d"/><path d="M584 451h12m-9-4v8m6-8v8" stroke="#fff" stroke-width="1.8" stroke-linecap="round"/></g></svg>' +
+      '<div class="hero-online-badge"><span class="online-pulse"></span><strong>EN LIGNE</strong><span>· &lt; 15s</span></div>' +
+      '<div class="hero-live-card"><span class="live-card-icon">⌁</span><div><small>Qualité audio</small><strong>Excellente</strong></div>' +
+      '<div class="audio-bars" aria-label="Niveau audio actif"><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div></div>' +
+      '<div class="hero-metric-card"><span>HD</span><div><small>Session sécurisée</small><strong>Connexion en direct</strong></div><b>↗</b></div></div>';
+  }
+
+  function stepIllustration(step) {
+    var art = {
+      search: '<svg viewBox="0 0 160 110" aria-hidden="true"><rect x="18" y="18" width="124" height="76" rx="15" fill="#fff" stroke="#e6eaf0"/><circle cx="52" cy="49" r="14" fill="#e8edf7"/><path d="M44 49h16M52 41v16" stroke="#59709a" stroke-width="3" stroke-linecap="round"/><rect x="77" y="39" width="46" height="7" rx="3.5" fill="#c7d0de"/><rect x="77" y="53" width="32" height="6" rx="3" fill="#e0e5ec"/><rect x="35" y="73" width="89" height="9" rx="4.5" fill="#e9eef8"/><circle cx="111" cy="77.5" r="4.5" fill="#647fbd"/></svg>',
+      schedule: '<svg viewBox="0 0 160 110" aria-hidden="true"><rect x="34" y="19" width="91" height="75" rx="13" fill="#fff" stroke="#e6eaf0"/><path d="M34 41h91" stroke="#e6eaf0" stroke-width="2"/><path d="M56 15v12m47-12v12" stroke="#71819c" stroke-width="4" stroke-linecap="round"/><g fill="#dce5f4"><rect x="48" y="51" width="12" height="10" rx="3"/><rect x="69" y="51" width="12" height="10" rx="3"/><rect x="90" y="51" width="12" height="10" rx="3"/><rect x="48" y="69" width="12" height="10" rx="3"/><rect x="69" y="69" width="12" height="10" rx="3"/></g><rect x="88" y="67" width="19" height="16" rx="5" fill="#5b75ad"/><path d="M93 75l3 3 6-7" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>',
+      connect: '<svg viewBox="0 0 160 110" aria-hidden="true"><rect x="22" y="18" width="116" height="70" rx="13" fill="#26354a"/><rect x="29" y="25" width="102" height="54" rx="9" fill="#d9e3ed"/><circle cx="80" cy="47" r="13" fill="#d59b78"/><path d="M59 74c2-15 10-22 21-22s19 7 21 22" fill="#647da4"/><path d="M67 46c1-12 7-18 15-18 9 0 14 7 14 17-8-7-17-8-29 1z" fill="#313847"/><path d="M61 96h38m-19-8v8" stroke="#b3bfce" stroke-width="5" stroke-linecap="round"/><circle cx="122" cy="79" r="13" fill="#66bd91"/><path d="M116 79l4 4 8-9" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>',
+    };
+    return '<div class="step-illustration">' + art[step] + '</div>';
+  }
+
+  function solutionIllustration(type) {
+    if (type === 'enterprise') {
+      return '<svg viewBox="0 0 260 210" role="img" aria-label="Tableau de bord de suivi pour les équipes">' +
+        '<rect x="18" y="17" width="224" height="176" rx="20" fill="#f7f8fb"/><rect x="38" y="36" width="184" height="137" rx="12" fill="#fff" stroke="#e5e9ef"/>' +
+        '<rect x="54" y="52" width="74" height="48" rx="9" fill="#e9eff8"/><path d="M67 85V76m14 9V65m14 20V72m14 13V59" stroke="#657fae" stroke-width="7" stroke-linecap="round"/>' +
+        '<rect x="141" y="52" width="63" height="48" rx="9" fill="#f4f1ed"/><circle cx="172" cy="76" r="15" fill="none" stroke="#d3a769" stroke-width="7"/><path d="M172 61a15 15 0 0 1 14 20" fill="none" stroke="#6b8c76" stroke-width="7" stroke-linecap="round"/>' +
+        '<rect x="54" y="113" width="150" height="8" rx="4" fill="#e8ebf0"/><rect x="54" y="130" width="109" height="8" rx="4" fill="#e8ebf0"/><circle cx="194" cy="147" r="12" fill="#dce9df"/><path d="M189 147l4 4 7-8" fill="none" stroke="#578265" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+    }
+    return '<svg viewBox="0 0 260 210" role="img" aria-label="Interprète en session audio et vidéo">' +
+      '<circle cx="130" cy="104" r="87" fill="#f0edf8"/><circle cx="130" cy="81" r="39" fill="#d9a07d"/>' +
+      '<path d="M91 79c1-31 16-49 42-49 28 0 43 20 42 48-13-11-25-18-40-18-11 13-25 19-44 19z" fill="#333744"/>' +
+      '<path d="M61 187c5-48 29-74 69-74s64 26 69 74" fill="#637aa0"/><path d="M106 119l24 33 24-33" fill="#fff"/>' +
+      '<rect x="177" y="34" width="53" height="33" rx="11" fill="#fff"/><path d="M189 50h29m-22-7v14m15-14v14" stroke="#6781b4" stroke-width="2.5" stroke-linecap="round"/>' +
+      '<circle cx="198" cy="165" r="21" fill="#fff"/><path d="M190 165h3l3-7 5 14 4-9 3 2h3" fill="none" stroke="#50a77d" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+  }
+
+  function avatarIllustration(agent) {
+    var palette = [
+      ['#e9edf7', '#d7a07d', '#2f3542', '#4d658a'],
+      ['#f4ece5', '#8e573f', '#252a35', '#617a70'],
+      ['#e8f0ee', '#edc5a5', '#593c36', '#7b668e'],
+      ['#eef0f7', '#bb7b5b', '#282c38', '#8b7157'],
+    ];
+    var seed = String(agent.handle || 'interpreter');
+    var hash = 0;
+    for (var index = 0; index < seed.length; index += 1) hash = (hash * 31 + seed.charCodeAt(index)) >>> 0;
+    var colors = palette[hash % palette.length];
+    return '<svg class="portrait-illustration" viewBox="0 0 96 96" role="img" aria-label="Portrait illustré de ' + escapeHtml(seed) + '">' +
+      '<rect width="96" height="96" rx="28" fill="' + colors[0] + '"/><circle cx="76" cy="19" r="19" fill="#fff" opacity=".34"/>' +
+      '<path d="M15 96c3-24 15-36 33-36s30 12 33 36" fill="' + colors[3] + '"/><path d="M37 54h22v13c-5 8-17 8-22 0z" fill="' + colors[1] + '"/>' +
+      '<ellipse cx="48" cy="41" rx="21" ry="25" fill="' + colors[1] + '"/><path d="M27 41c-1-20 8-31 23-31 16 0 24 12 20 32-5-7-10-12-18-14-7 7-15 11-25 13z" fill="' + colors[2] + '"/>' +
+      '<path d="M39 44h3m12 0h3" stroke="#392f30" stroke-width="2.4" stroke-linecap="round"/><path d="M43 54c3 2 7 2 10 0" fill="none" stroke="#8e4f48" stroke-width="2" stroke-linecap="round"/></svg>';
+  }
+
+  function liveInterpreterCard(agent) {
+    var profileParams = new URLSearchParams({ mode: 'INSTANT_OPI', sourceLanguage: 'en', language: 'fr' });
+    var path = '/agent/' + encodeURIComponent(agent.id) + '?' + profileParams.toString();
+    var languageText = (agent.languages || []).map(function (item) {
+      return String(typeof item === 'string' ? item : item.language_code).toUpperCase();
+    }).join(' · ');
+    var specialtiesText = (agent.specialties || []).slice(0, 2).map(function (item) {
+      return typeof item === 'string' ? item : item.name;
+    }).join(' · ');
+    var rating = agent.rating == null ? 'Nouveau profil' : '★ ' + Number(agent.rating).toFixed(1) + ' · ' + Number(agent.ratingCount || 0) + ' avis';
+    return '<a class="live-interpreter-card" data-route="' + escapeHtml(path) + '" href="' + escapeHtml(path) + '">' +
+      '<div class="live-interpreter-top">' + avatarIllustration(agent) +
+      '<span class="live-status"><i></i>EN LIGNE</span></div><div class="live-interpreter-copy">' +
+      '<span class="live-interpreter-specialty">' + escapeHtml(specialtiesText || 'Interprète vérifié') + '</span>' +
+      '<h3>' + escapeHtml(agent.handle) + '</h3><p class="live-interpreter-languages">' + escapeHtml(languageText || 'Langues du profil') + '</p>' +
+      '<div class="live-interpreter-bottom"><span>' + escapeHtml(rating) + '</span><strong>' +
+      formatMinor(agent.rateMinor, agent.currency) + '<small> / min</small></strong></div></div></a>';
+  }
+
+  async function renderLiveInterpreters(version) {
+    var target = view.querySelector('#home-live-grid');
+    try {
+      var agents = await request(API + '/agents?online=true');
+      if (version !== routeVersion) return;
+      target.innerHTML = agents.length
+        ? agents.slice(0, 3).map(liveInterpreterCard).join('')
+        : '<div class="live-empty"><span class="live-empty-mark">⌁</span><div><strong>Les interprètes disponibles apparaîtront ici.</strong><p>Consultez le catalogue pour voir les profils et leurs prochains créneaux.</p></div>' +
+          routeLink('/explore', 'Voir le catalogue', 'button button-secondary') + '</div>';
+    } catch (error) {
+      if (version !== routeVersion) return;
+      target.innerHTML = '<div class="live-empty"><span class="live-empty-mark">↗</span><div><strong>Les disponibilités ne sont pas accessibles pour le moment.</strong><p>Vous pouvez tout de même consulter les profils et les créneaux publiés.</p></div>' +
+        routeLink('/explore', 'Ouvrir le catalogue', 'button button-secondary') + '</div>';
+    }
+  }
+
+  function renderHome(version) {
+    view.innerHTML = '<div class="home-page">' +
+      '<section class="home-hero"><div class="hero-copy"><div class="market-eyebrow"><span class="eyebrow-dot"></span>INTERPRÉTATION HUMAINE · OPI / VRI</div>' +
+      '<h1>La bonne voix,<br><span>au bon moment.</span></h1>' +
+      '<p class="market-lead">Une conversation importante mérite d’être parfaitement comprise. Trouvez un interprète qualifié, en direct ou sur rendez-vous.</p>' +
+      '<div class="hero-proof"><span><i>✓</i> Créole, français, anglais, espagnol</span><span><i>✓</i> Audio et vidéo sécurisés</span></div>' +
       '<form id="quick-search" class="quick-search-card">' +
-      '<div class="mode-switch"><label><input type="radio" name="mode" value="INSTANT_OPI" checked> Appel instantané</label>' +
-      '<label><input type="radio" name="mode" value="SCHEDULED"> Planifier une session</label></div>' +
+      '<div class="mode-switch" role="radiogroup" aria-label="Choisir le type de session">' +
+      '<label class="mode-tab is-selected"><input type="radio" name="mode" value="INSTANT" checked><span><strong>Appel instantané</strong><small>OPI / VRI · &lt; 15s</small></span></label>' +
+      '<label class="mode-tab"><input type="radio" name="mode" value="SCHEDULED"><span><strong>Planifier sur l’agenda</strong><small>Choisissez votre créneau</small></span></label></div>' +
+      '<div id="home-channel-wrap" class="channel-switch" role="radiogroup" aria-label="Type d’appel">' +
+      '<label><input type="radio" name="channel" value="OPI" checked><span>Audio · OPI</span></label>' +
+      '<label><input type="radio" name="channel" value="VRI"><span>Vidéo · VRI</span></label></div>' +
       '<div class="form-grid">' +
       '<label>Langue source<select name="sourceLanguage">' + optionList(languages, 'en') + '</select></label>' +
       '<label>Langue cible<select name="language">' + optionList(languages, 'fr') + '</select></label>' +
-      '<label>Domaine<select name="specialty">' + optionList(specialties, 'support') + '</select></label>' +
+      '<label>Spécialité<select name="specialty">' + optionList(specialties, 'medical') + '</select></label>' +
       '<label id="home-date-wrap" hidden>Créneau souhaité<input name="startsAt" type="datetime-local"></label>' +
-      '</div><button class="button button-primary" type="submit">Explorer les interprètes <span>→</span></button>' +
-      '<small>Tarifs transparents · Profils évalués · Paiement de démonstration clairement identifié</small>' +
-      '</form></section>' +
-      '<section class="market-section"><header class="section-title"><div><span class="market-eyebrow">SIMPLE ET SÉCURISÉ</span><h2>Comment ça marche</h2></div></header>' +
-      '<div class="steps-grid"><article><span>01</span><h3>Choisissez</h3><p>Filtrez par langue, domaine et disponibilité.</p></article>' +
-      '<article><span>02</span><h3>Réservez</h3><p>Consultez le profil, l’agenda et le coût estimé avant de confirmer.</p></article>' +
-      '<article><span>03</span><h3>Échangez</h3><p>Rejoignez une salle audio/vidéo sécurisée avec chat et notes.</p></article></div></section>' +
-      '<section class="market-promise"><div><span class="market-eyebrow">VOTRE CONFIANCE D’ABORD</span><h2>Confidentialité, clarté, contrôle.</h2><p>Les sessions suivent un cycle de réservation et de séquestre. Les coûts sont calculés en centimes entiers. Les paiements de démonstration portent toujours la mention [SANDBOX / TEST MODE].</p></div>' +
-      '<div class="promise-mark">BC<span>+</span></div></section>' +
-      '<section class="market-section"><div class="cta-grid"><article class="cta-card"><span class="market-eyebrow">ÉQUIPES ET ORGANISATIONS</span><h2>Une interprétation à l’échelle de votre entreprise.</h2><p>Gérez vos membres, vos codes de département et vos minutes consommées.</p>' +
-      routeLink('/enterprise', 'Découvrir le portail entreprise', 'button button-secondary') +
-      '</article><article class="cta-card cta-card-dark"><span class="market-eyebrow">REJOIGNEZ LE RÉSEAU</span><h2>Faites entendre votre expertise.</h2><p>Créez un profil interprète, gérez vos disponibilités et suivez vos revenus.</p>' +
-      routeLink('/apply-interpreter', 'Devenir interprète', 'button button-primary') + '</article></div></section>';
+      '</div><button class="button button-primary search-submit" type="submit">Trouver mon interprète <span aria-hidden="true">→</span></button>' +
+      '<small class="search-note">Aucun engagement · Le coût estimé est affiché avant confirmation</small></form>' +
+      '</div><div class="hero-art-wrap">' + heroIllustration() + '</div></section>' +
+      '<section class="trust-strip" aria-label="Nos engagements">' +
+      '<div><span class="trust-icon">15</span><span><strong>Réponse rapide</strong><small>Objectif : moins de 15 secondes</small></span></div>' +
+      '<div><span class="trust-icon trust-lock">✓</span><span><strong>Échanges protégés</strong><small>Médias chiffrés via WebRTC</small></span></div>' +
+      '<div><span class="trust-icon">01</span><span><strong>Facturation précise</strong><small>Calcul au prorata, à la seconde</small></span></div>' +
+      '<div><span class="trust-icon">24/7</span><span><strong>À votre écoute</strong><small>Disponible jour et nuit</small></span></div></section>' +
+      '<section class="home-section live-section"><div class="section-heading"><div><span class="market-eyebrow">DISPONIBILITÉ EN DIRECT</span><h2>Des voix prêtes à vous aider.</h2><p>Les profils ci-dessous sont connectés à la plateforme en ce moment.</p></div>' +
+      routeLink('/explore', 'Voir tous les profils', 'text-link') + '</div><div id="home-live-grid" class="live-interpreter-grid"><div class="live-loading"><span class="loading-ring"></span>Chargement des disponibilités…</div></div></section>' +
+      '<section class="home-section steps-section"><div class="section-heading"><div><span class="market-eyebrow">UN PARCOURS SIMPLE</span><h2>De la demande à l’échange, en quelques étapes.</h2></div></div>' +
+      '<div class="steps-grid visual-steps"><article>' + stepIllustration('search') + '<span class="step-index">01</span><h3>Choisissez</h3><p>Indiquez les langues, le domaine et le format souhaité.</p></article>' +
+      '<article>' + stepIllustration('schedule') + '<span class="step-index">02</span><h3>Réservez</h3><p>Consultez le profil, l’agenda et le coût estimé avant de confirmer.</p></article>' +
+      '<article>' + stepIllustration('connect') + '<span class="step-index">03</span><h3>Échangez</h3><p>Rejoignez une salle audio ou vidéo et échangez en toute simplicité.</p></article></div></section>' +
+      '<section class="home-section solution-section"><article class="solution-card enterprise-card"><div class="solution-copy"><span class="market-eyebrow">POUR LES ORGANISATIONS</span><h2>L’interprétation, à l’échelle de vos équipes.</h2><p>Centralisez les membres et suivez les sessions et la consommation par département.</p>' +
+      routeLink('/enterprise', 'Découvrir les solutions B2B', 'button button-primary') + '</div><div class="solution-art">' + solutionIllustration('enterprise') + '</div></article>' +
+      '<article class="solution-card interpreter-card"><div class="solution-copy"><span class="market-eyebrow">POUR LES INTERPRÈTES</span><h2>Faites entendre votre expertise.</h2><p>Créez votre profil, gérez vos disponibilités et développez votre activité avec le réseau Bal’Art.</p>' +
+      routeLink('/apply-interpreter', 'Rejoindre le réseau', 'button button-secondary') + '</div><div class="solution-art">' + solutionIllustration('interpreter') + '</div></article></section>' +
+      '<section class="home-cta"><div><span class="market-eyebrow">PRÊT À COMMENCER ?</span><h2>Chaque conversation compte.</h2><p>Un interprète qualifié est à portée de clic.</p></div>' +
+      routeLink('/explore', 'Parcourir le catalogue', 'button button-primary') + '</section></div>';
     var modeRadios = view.querySelectorAll('input[name="mode"]');
     modeRadios.forEach(function (radio) {
       radio.addEventListener('change', function () {
         var dateWrap = document.getElementById('home-date-wrap');
-        dateWrap.hidden = radio.value !== 'SCHEDULED' || !radio.checked;
+        var channelWrap = document.getElementById('home-channel-wrap');
+        if (!radio.checked) return;
+        dateWrap.hidden = radio.value !== 'SCHEDULED';
+        channelWrap.hidden = radio.value === 'SCHEDULED';
+        view.querySelectorAll('.mode-tab').forEach(function (tab) {
+          tab.classList.toggle('is-selected', tab.contains(radio));
+        });
       });
     });
     view.querySelector('#quick-search').addEventListener('submit', function (event) {
       event.preventDefault();
       var data = new FormData(event.currentTarget);
+      var mode = data.get('mode') === 'SCHEDULED'
+        ? 'SCHEDULED'
+        : data.get('channel') === 'VRI' ? 'INSTANT_VRI' : 'INSTANT_OPI';
       var params = new URLSearchParams({
-        mode: String(data.get('mode')),
+        mode: mode,
         language: String(data.get('language')),
         sourceLanguage: String(data.get('sourceLanguage')),
         specialty: String(data.get('specialty')),
@@ -189,6 +320,8 @@
       if (data.get('startsAt')) params.set('startsAt', new Date(String(data.get('startsAt'))).toISOString());
       navigate('/explore?' + params.toString());
     });
+    document.getElementById('footer-year').textContent = String(new Date().getFullYear());
+    renderLiveInterpreters(version);
   }
 
   function agentCard(agent) {
@@ -198,7 +331,7 @@
     }).join(' · ');
     var online = agent.status === 'ONLINE';
     return '<article class="agent-card">' +
-      '<div class="agent-card-top"><div class="agent-avatar">' + escapeHtml(agent.handle.slice(0, 1).toUpperCase()) + '</div>' +
+      '<div class="agent-card-top"><div class="agent-avatar">' + avatarIllustration(agent) + '</div>' +
       '<div><h3>' + escapeHtml(agent.handle) + '</h3><div class="agent-rating">' +
       (agent.rating == null ? 'Nouveau profil' : '★ ' + Number(agent.rating).toFixed(1) + ' · ' + agent.ratingCount + ' avis') +
       '</div></div><span class="presence ' + (online ? 'presence-online' : '') + '"><i></i>' +
@@ -299,7 +432,7 @@
       var requestedMode = String(profileParams.get('mode') || 'SCHEDULED').toUpperCase();
       var defaultMode = ['SCHEDULED', 'INSTANT_OPI', 'INSTANT_VRI'].includes(requestedMode) ? requestedMode : 'SCHEDULED';
       view.innerHTML = '<section class="profile-hero"><div class="agent-avatar avatar-large">' +
-        escapeHtml(agent.handle.slice(0, 1).toUpperCase()) + '</div><div><span class="market-eyebrow">PROFIL INTERPRÈTE</span>' +
+        avatarIllustration(agent) + '</div><div><span class="market-eyebrow">PROFIL INTERPRÈTE</span>' +
         '<h1>' + escapeHtml(agent.handle) + '</h1><p class="agent-rating">' +
         (agent.rating == null ? 'Nouveau profil' : '★ ' + Number(agent.rating).toFixed(1) + ' · ' + agent.ratingCount + ' avis vérifiés') +
         '</p><p>' + escapeHtml(agent.bio || 'Interprète vérifié Bal’art Connect.') + '</p>' +
@@ -1118,7 +1251,7 @@
     stopRoomMedia();
     await refreshIdentity();
     var path = global.location.pathname.replace(/\/+$/, '') || '/';
-    if (path === '/') renderHome();
+    if (path === '/') renderHome(version);
     else if (path === '/explore') await renderExplore(version);
     else if (path === '/auth') await renderAuth(version);
     else if (path === '/enterprise') {

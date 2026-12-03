@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-labelledby="title">
+  <title id="title">Bal'Art Connect</title>
+  <defs>
+    <linearGradient id="brand" x1="0" y1="0" x2="1" y2="1">
+      <stop stop-color="#315a83"/>
+      <stop offset="1" stop-color="#203d5c"/>
+    </linearGradient>
+  </defs>
+  <rect width="64" height="64" rx="18" fill="url(#brand)"/>
+  <path d="M22 14h13c10 0 16 5 16 13 0 5-2 8-7 10 6 2 9 6 9 12 0 9-7 15-18 15H22V14Zm11 19c5 0 8-2 8-6s-3-6-8-6h-3v12h3Zm1 21c6 0 9-2 9-7s-3-7-9-7h-4v14h4Z" fill="#fff" transform="translate(-2 -7) scale(.9)"/>
+</svg>

@@ -3,16 +3,21 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="theme-color" content="#f5f5f7">
-  <meta name="description" content="Bal'art Connect — interprétation et assistance à la demande.">
+  <meta name="theme-color" content="#f7f8fa">
+  <meta name="description" content="Interprétation humaine, instantanée ou sur rendez-vous. OPI et VRI en créole, français, anglais et espagnol.">
   <meta http-equiv="Cache-Control" content="no-store, no-cache, must-revalidate">
-  <title>Bal'art Connect — Interprétation et assistance</title>
-  <link rel="stylesheet" href="/styles.css?v=9">
+  <title>Bal'Art Connect — Interprétation, à votre rythme</title>
+  <link rel="icon" type="image/svg+xml" href="/assets/balart-mark.svg">
+  <link rel="stylesheet" href="/styles.css?v=10">
 </head>
 <body class="marketplace-v2-enabled">
+  <a class="skip-link" href="#marketplace-view">Aller au contenu</a>
   <div id="marketplace-app">
     <header class="market-header">
-      <a class="market-brand" href="/" data-route="/">Bal'art<span>Connect</span></a>
+      <a class="market-brand" href="/" data-route="/" aria-label="Bal'Art Connect, accueil">
+        <span class="brand-mark" aria-hidden="true">B</span>
+        <span class="brand-wordmark">Bal'Art <strong>Connect</strong></span>
+      </a>
       <nav id="market-nav" class="market-nav" aria-label="Navigation principale"></nav>
       <div class="market-header-actions">
         <label class="timezone-control">Fuseau
@@ -25,6 +30,7 @@
         </label>
         <span id="market-health" class="health-pill"><i></i><span>Serveur…</span></span>
         <button id="market-auth-action" class="button button-quiet" type="button">Connexion</button>
+        <a class="button button-primary market-header-cta" href="/explore" data-route="/explore">Trouver un interprète</a>
       </div>
     </header>
     <aside id="incoming-call-banner" class="incoming-call-banner" hidden role="alert">
@@ -35,12 +41,29 @@
     <main id="marketplace-view" tabindex="-1"></main>
     <div id="market-toast" class="market-toast" role="status" aria-live="polite"></div>
     <footer class="market-footer">
-      <span>© Bal'art Connect</span>
-      <a href="/enterprise" data-route="/enterprise">Solutions entreprise</a>
-      <a href="/apply-interpreter" data-route="/apply-interpreter">Devenir interprète</a>
-      <span>Les paiements simulés sont identifiés [SANDBOX / TEST MODE].</span>
+      <div class="footer-main">
+        <div class="footer-brand">
+          <a class="market-brand" href="/" data-route="/">Bal'Art <strong>Connect</strong></a>
+          <p>Les bons mots, au bon moment. Une interprétation humaine, où que vous soyez.</p>
+        </div>
+        <div class="footer-links">
+          <span>Explorer</span>
+          <a href="/explore" data-route="/explore">Catalogue</a>
+          <a href="/enterprise" data-route="/enterprise">Solutions entreprises</a>
+          <a href="/apply-interpreter" data-route="/apply-interpreter">Devenir interprète</a>
+        </div>
+        <div class="footer-contact">
+          <span>Nous contacter</span>
+          <a href="tel:+50935321755">+509 3532-1755</a>
+          <span>Pétion-Ville, Haïti · Disponible 24/7</span>
+        </div>
+      </div>
+      <div class="footer-bottom">
+        <span>© <span id="footer-year"></span> Bal'Art Connect</span>
+        <span>Les paiements de démonstration sont identifiés [SANDBOX / TEST MODE].</span>
+      </div>
     </footer>
   </div>
-  <script src="/marketplace.js?v=2" defer></script>
+  <script src="/marketplace.js?v=3" defer></script>
 </body>
 </html>
