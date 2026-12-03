@@ -89,59 +89,62 @@ function requireRole(role) {
     if (!req.user || (req.user.role !== role && req.user.role !== 'superadmin')) {
       return res.status(403).json({ error: 'Accès refusé' });
     }
+    next();
+  };
+}
 
-    function platformAuth(req, res, next) {
-      if (!req.user || req.user.scope !== 'platform' || !req.user.sub || !req.user.role) {
-        return res.status(401).json({ error: 'Authentification requise' });
-      }
-      req.platformUser = { id: req.user.sub, handle: req.user.handle, role: req.user.role };
-      next();
-    }
+function platformAuth(req, res, next) {
+  if (!req.user || req.user.scope !== 'platform' || !req.user.sub || !req.user.role) {
+    return res.status(401).json({ error: 'Authentification requise' });
+  }
+  req.platformUser = { id: req.user.sub, handle: req.user.handle, role: req.user.role };
+  next();
+}
 
-    function requirePlatformRole() {
-      const allowed = new Set(Array.from(arguments));
-      return (req, res, next) => {
-        if (!req.platformUser || !allowed.has(req.platformUser.role)) {
-          return res.status(403).json({ error: 'Accès refusé' });
-        }
-        next();
-      };
-    }
-
-    function platformHandler(handler, statusCode) {
-      return async (req, res, next) => {
-        try {
-          const result = await handler(req);
-          res.status(statusCode || 200).json(result);
-        } catch (error) {
-          if (error && error.status) {
-            return res.status(error.status).json({ error: error.message, code: error.code });
-          }
-          next(error);
-        }
-      };
-    }
-
-    function platformRoomAuth(req, res, next) {
-      const header = req.headers.authorization || '';
-      const token = header.startsWith('Bearer ') ? header.slice(7) : '';
-      if (!token) return res.status(401).json({ error: 'Jeton de salle requis' });
-      try {
-        const room = platform.verifyRoomToken(token);
-        platform.authorizeRoomToken(room, token).then((user) => {
-          req.platformUser = user;
-          req.roomSession = room;
-          next();
-        }).catch((error) => {
-          if (error && error.status) return res.status(error.status).json({ error: error.message, code: error.code });
-          next(error);
-        });
-      } catch (error) {
-        res.status(error.status || 401).json({ error: error.message, code: error.code || 'INVALID_ROOM_TOKEN' });
-      }
+function requirePlatformRole() {
+  const allowed = new Set(Array.from(arguments));
+  return (req, res, next) => {
+    if (!req.platformUser || !allowed.has(req.platformUser.role)) {
+      return res.status(403).json({ error: 'Accès refusé' });
     }
     next();
   };
+}
+
+function platformHandler(handler, statusCode) {
+  return async (req, res, next) => {
+    try {
+      const result = await handler(req);
+      res.status(statusCode || 200).json(result);
+    } catch (error) {
+      if (error && error.status) {
+        return res.status(error.status).json({ error: error.message, code: error.code });
+      }
+      next(error);
+    }
+  };
+}
+
+function platformRoomAuth(req, res, next) {
+  const header = req.headers.authorization || '';
+  const token = header.startsWith('Bearer ') ? header.slice(7) : '';
+  if (!token) return res.status(401).json({ error: 'Jeton de salle requis' });
+  try {
+    const room = platform.verifyRoomToken(token);
+    platform.authorizeRoomToken(room, token).then((user) => {
+      if (req.params.id && req.params.id !== room.sessionId) {
+        return res.status(403).json({ error: 'Le jeton ne correspond pas à cette salle' });
+      }
+      req.platformUser = user;
+      req.roomSession = room;
+      next();
+    }).catch((error) => {
+      if (error && error.status) return res.status(error.status).json({ error: error.message, code: error.code });
+      next(error);
+    });
+  } catch (error) {
+    res.status(error.status || 401).json({ error: error.message, code: error.code || 'INVALID_ROOM_TOKEN' });
+  }
 }
 
 // ===========================================================================
@@ -166,7 +169,9 @@ wss.on('connection', (ws) => {
     } catch (e) {
       return ws.send(JSON.stringify({ type: 'error', message: 'JSON invalide' }));
     }
-    handleWsMessage(ws, data);
+    handleWsMessage(ws, data).catch((error) => {
+      ws.send(JSON.stringify({ type: 'error', message: error.message || 'Message refusé' }));
+    });
   });
 
   ws.on('close', () => {
@@ -179,6 +184,14 @@ wss.on('connection', (ws) => {
       broadcast({ type: 'agent:status', agentHandle: ws.agentHandle, status: 'available', ts: Date.now() });
     }
     clients.delete(ws);
+    if (ws.platformUserId && ws.platformRole === 'INTERPRETER') {
+      const anotherConnection = Array.from(clients).some((peer) => peer.platformUserId === ws.platformUserId);
+      if (!anotherConnection) {
+        platform.setPresence(ws.platformUserId, 'OFFLINE').catch((error) => {
+          console.error('[PRESENCE] Unable to mark disconnected interpreter offline:', error.message);
+        });
+      }
+    }
   });
   ws.on('error', () => clients.delete(ws));
 });
@@ -206,7 +219,63 @@ function broadcast(payload, predicate) {
   }
 }
 
-function handleWsMessage(ws, data) {
+async function handleWsMessage(ws, data) {
+  if (data.type === 'room:auth') {
+    if (ws.roomSessionId) {
+      ws.send(JSON.stringify({ type: 'error', message: 'Cette connexion est déjà authentifiée' }));
+      return;
+    }
+    const roomToken = String(data.room_token || '');
+    const accessToken = String(data.access_token || '');
+    if (!roomToken || !accessToken) {
+      ws.send(JSON.stringify({ type: 'error', message: 'room_token et access_token sont requis' }));
+      return;
+    }
+    try {
+      const room = platform.verifyRoomToken(roomToken);
+      const access = jwt.verify(accessToken, JWT_SECRET);
+      const authorizedRoom = await platform.authorizeRoomToken(room, roomToken);
+      if (access.scope !== 'platform' || access.sub !== room.sub || !authorizedRoom.roomPeers.includes(access.sub)) {
+        throw new Error('Utilisateur non autorisé dans cette salle');
+      }
+      ws.roomToken = roomToken;
+      ws.roomClaims = room;
+      ws.roomSessionId = room.sessionId;
+      ws.platformUserId = access.sub;
+      ws.platformRole = access.role;
+      ws.send(JSON.stringify({ type: 'room:authenticated', sessionId: room.sessionId, ts: Date.now() }));
+      const peerPresent = Array.from(clients).some((peer) => peer !== ws && peer.roomSessionId === room.sessionId);
+      if (peerPresent) {
+        const joined = { type: 'room:peer_joined', sessionId: room.sessionId, ts: Date.now() };
+        ws.send(JSON.stringify(joined));
+        broadcast(joined, (peer) => peer !== ws && peer.roomSessionId === room.sessionId);
+      }
+      return;
+    } catch (error) {
+      ws.send(JSON.stringify({ type: 'error', message: error.message || 'Authentification de salle refusée' }));
+      ws.close(1008, 'Room authentication failed');
+      return;
+    }
+  }
+
+  if (data.type === 'presence:auth') {
+    try {
+      const access = jwt.verify(String(data.access_token || ''), JWT_SECRET);
+      if (access.scope !== 'platform' || access.role !== 'INTERPRETER' || !access.sub) {
+        throw new Error('Accès interprète requis');
+      }
+      ws.platformUserId = access.sub;
+      ws.platformRole = access.role;
+      const presence = await platform.setPresence(access.sub, 'ONLINE');
+      ws.send(JSON.stringify({ type: 'presence:authenticated', ...presence }));
+      broadcast({ type: 'agent:presence', userId: access.sub, status: 'ONLINE', ts: Date.now() }, (peer) => peer !== ws);
+    } catch (error) {
+      ws.send(JSON.stringify({ type: 'error', message: error.message || 'Authentification de présence refusée' }));
+      ws.close(1008, 'Presence authentication failed');
+    }
+    return;
+  }
+
   switch (data.type) {
     case 'chat:message': {
       // Chat temps réel style Twitch pour l'Espace Stream Prof.
@@ -245,13 +314,33 @@ function handleWsMessage(ws, data) {
     case 'webrtc:offer':
     case 'webrtc:answer':
     case 'webrtc:ice':
+      if (!ws.roomToken || !ws.roomClaims || !ws.roomSessionId) {
+        ws.send(JSON.stringify({ type: 'error', message: 'Signalisation refusée : authentification room_token requise' }));
+        return;
+      }
+      await platform.authorizeRoomToken(ws.roomClaims, ws.roomToken);
+      broadcast(
+        { type: data.type, sessionId: ws.roomSessionId, offer: data.offer, answer: data.answer, candidate: data.candidate, ts: Date.now() },
+        (peer) => peer !== ws && peer.roomSessionId === ws.roomSessionId
+      );
+      break;
     case 'call:hangup': {
       if (data.ticketCode) {
         ws.activeTicketCode = String(data.ticketCode);
         if (Number.isFinite(Number(data.remainingSeconds))) ws.remainingSeconds = Math.max(0, Math.floor(Number(data.remainingSeconds)));
         if (data.type === 'call:hangup' && activeTicketSessions.get(data.ticketCode) === ws) activeTicketSessions.delete(data.ticketCode);
       }
-      broadcast({ ...data, ts: Date.now() }, (peer) => peer !== ws);
+      broadcast({ ...data, ts: Date.now() }, (peer) => peer !== ws && (!ws.roomSessionId || peer.roomSessionId === ws.roomSessionId));
+      break;
+    }
+    case 'presence:heartbeat': {
+      if (!ws.platformUserId || ws.platformRole !== 'INTERPRETER') {
+        ws.send(JSON.stringify({ type: 'error', message: 'Authentification interprète requise' }));
+        return;
+      }
+      const presence = await platform.setPresence(ws.platformUserId, data.status || 'ONLINE');
+      ws.send(JSON.stringify({ type: 'presence:heartbeat_ack', ...presence }));
+      broadcast({ type: 'agent:presence', userId: ws.platformUserId, status: presence.status, ts: Date.now() }, (peer) => peer !== ws);
       break;
     }
     case 'call:seconds': {
@@ -622,34 +711,50 @@ app.post('/api/sections', async (req, res) => {
 // ===========================================================================
 app.post('/api/platform/auth/register', platformHandler((req) => platform.register(req.body || {}), 201));
 app.post('/api/platform/auth/login', platformHandler((req) => platform.login(req.body || {})));
+app.get('/api/platform/auth/me', platformAuth,
+  platformHandler((req) => platform.getCurrentUser(req.platformUser.id)));
 
 app.get('/api/platform/agents', platformHandler((req) => platform.searchInterpreters(req.query || {})));
-app.get('/api/platform/agents/:id', platformHandler(async (req) => {
-  const agents = await platform.searchInterpreters({});
-  const agent = agents.find((item) => item.id === req.params.id);
-  if (!agent) {
-    const error = new platform.PlatformError(404, 'Interprète introuvable', 'INTERPRETER_NOT_FOUND');
-    throw error;
-  }
-  agent.availability = await platform.listAvailability(agent.id);
-  return agent;
-}));
+app.get('/api/platform/agents/:id', platformHandler((req) => platform.getAgentProfile(req.params.id)));
 
 app.post('/api/platform/intents', platformAuth, requirePlatformRole('CLIENT', 'ENTERPRISE'),
   platformHandler((req) => platform.createIntent(req.platformUser.id, req.body || {}), 201));
+app.get('/api/platform/intents/:id', platformAuth, requirePlatformRole('CLIENT', 'ENTERPRISE'),
+  platformHandler((req) => platform.getIntent(req.platformUser.id, req.params.id)));
 app.post('/api/platform/intents/:id/checkout', platformAuth, requirePlatformRole('CLIENT', 'ENTERPRISE'),
-  platformHandler((req) => platform.checkout(req.platformUser.id, req.params.id), 201));
+  platformHandler(async (req) => {
+    const intent = await platform.getIntent(req.platformUser.id, req.params.id);
+    const result = await platform.checkout(req.platformUser.id, req.params.id);
+    if (intent.mode !== 'SCHEDULED') {
+      broadcast({
+        type: 'platform:session_incoming',
+        sessionId: result.sessionId,
+        interpreterId: intent.interpreterId,
+        mode: intent.mode,
+        ts: Date.now(),
+      }, (peer) => peer.platformUserId === intent.interpreterId && peer.platformRole === 'INTERPRETER');
+    }
+    return result;
+  }, 201));
+app.get('/api/platform/wallet', platformAuth, requirePlatformRole('CLIENT', 'ENTERPRISE'),
+  platformHandler((req) => platform.getWallet(req.platformUser.id)));
 app.post('/api/platform/wallet/simulate-topup', platformAuth, requirePlatformRole('CLIENT', 'ENTERPRISE'),
   platformHandler((req) => platform.simulateTopup(req.platformUser.id, req.body || {}), 201));
 
 app.post('/api/platform/sessions/:id/accept', platformAuth, requirePlatformRole('INTERPRETER'),
   platformHandler((req) => platform.transitionSession(req.params.id, req.platformUser.id, 'RINGING')));
+app.post('/api/platform/sessions/:id/room-token', platformAuth,
+  platformHandler((req) => platform.issueRoomToken(req.platformUser.id, req.params.id)));
 app.post('/api/platform/sessions/:id/start', platformAuth, requirePlatformRole('CLIENT', 'INTERPRETER', 'ENTERPRISE'),
   platformHandler((req) => platform.transitionSession(req.params.id, req.platformUser.id, 'IN_PROGRESS')));
 app.post('/api/platform/sessions/:id/extend-escrow', platformAuth, requirePlatformRole('CLIENT', 'ENTERPRISE'),
   platformHandler((req) => platform.extendEscrow(req.platformUser.id, req.params.id, req.body || {})));
 app.post('/api/platform/sessions/:id/complete', platformAuth, requirePlatformRole('CLIENT', 'INTERPRETER', 'ENTERPRISE'),
   platformHandler((req) => platform.completeSession(req.platformUser.id, req.params.id)));
+app.post('/api/platform/sessions/:id/cancel', platformAuth, requirePlatformRole('CLIENT', 'INTERPRETER', 'ENTERPRISE'),
+  platformHandler((req) => platform.transitionSession(req.params.id, req.platformUser.id, 'CANCELLED')));
+app.post('/api/platform/sessions/:id/dispute', platformAuth, requirePlatformRole('CLIENT', 'INTERPRETER', 'ENTERPRISE'),
+  platformHandler((req) => platform.transitionSession(req.params.id, req.platformUser.id, 'DISPUTED')));
 app.post('/api/platform/sessions/:id/reviews', platformAuth, requirePlatformRole('CLIENT'),
   platformHandler((req) => platform.submitReview(req.platformUser.id, req.params.id, req.body || {}), 201));
 app.get('/api/platform/sessions/:id/recap', platformAuth,
@@ -668,14 +773,20 @@ app.put('/api/platform/sessions/:id/notes', platformAuth,
 
 app.put('/api/platform/interpreter/presence', platformAuth, requirePlatformRole('INTERPRETER'),
   platformHandler((req) => platform.setPresence(req.platformUser.id, req.body && req.body.status)));
+app.put('/api/platform/interpreter/rate', platformAuth, requirePlatformRole('INTERPRETER'),
+  platformHandler((req) => platform.updateInterpreterRate(req.platformUser.id, req.body || {})));
 app.post('/api/platform/interpreter/availability', platformAuth, requirePlatformRole('INTERPRETER'),
   platformHandler((req) => platform.setAvailability(req.platformUser.id, req.body && req.body.slots), 201));
 app.get('/api/platform/interpreter/availability', platformAuth, requirePlatformRole('INTERPRETER'),
   platformHandler((req) => platform.listAvailability(req.platformUser.id)));
 app.get('/api/platform/dashboard', platformAuth,
   platformHandler((req) => platform.listDashboard(req.platformUser)));
+app.post('/api/platform/enterprise/members', platformAuth, requirePlatformRole('ENTERPRISE'),
+  platformHandler((req) => platform.addEnterpriseMember(req.platformUser.id, req.body || {}), 201));
 app.put('/api/platform/admin/interpreters/:id/approval', platformAuth, requirePlatformRole('ADMIN'),
   platformHandler((req) => platform.approveInterpreter(req.platformUser.id, req.params.id, req.body && req.body.status)));
+app.put('/api/platform/admin/commission', platformAuth, requirePlatformRole('ADMIN'),
+  platformHandler((req) => platform.updateCommission(req.platformUser.id, req.body || {})));
 
 // SPA fallback (routes front hors /api et /ws).
 app.get(/^(?!\/api|\/ws).*/, (req, res) => {
@@ -694,7 +805,9 @@ app.use((error, req, res, next) => {
 async function start() {
   await initSchema();
   await platform.initialize();
-  await seedDefaultAccounts();
+  if (process.env.NODE_ENV !== 'production' || process.env.ENABLE_DEMO_ACCOUNTS === 'true') {
+    await seedDefaultAccounts();
+  }
   await new Promise((resolve) => server.listen(PORT, resolve));
   console.log(`[BAL'ART Production V2] Serveur actif sur http://localhost:${PORT} (WS: ws://localhost:${PORT}/ws)`);
   return server;
@@ -750,6 +863,15 @@ app.post('/api/payment/init', async (req, res) => {
       return res.status(400).json({ error: 'Montant invalide pour le forfait sélectionné' });
     }
 
+    const tranzakKey = process.env.TEST_PAYMENTS === 'sandbox' ? '' : process.env.TRANZAK_API_KEY;
+    const paymentMode = process.env.PAYMENT_MODE || (process.env.NODE_ENV === 'production' ? 'disabled' : 'sandbox');
+    const sandboxRequested = paymentMode === 'sandbox' || process.env.TEST_PAYMENTS === 'sandbox';
+    const sandboxEnabled = sandboxRequested
+      && (process.env.NODE_ENV !== 'production' || process.env.ENABLE_PAYMENT_SIMULATION === 'true');
+    if (!tranzakKey && !sandboxEnabled) {
+      return res.status(503).json({ error: 'Aucun fournisseur de paiement actif n’est configuré' });
+    }
+
     const paidMinutes = requestedMinutes;
     const ticketCode = 'BA-' + crypto.randomBytes(12).toString('hex').toUpperCase();
     const ticket = await callTickets.createCallTicket({
@@ -760,7 +882,6 @@ app.post('/api/payment/init', async (req, res) => {
       totalSeconds: paidMinutes * 60,
     });
 
-    const tranzakKey = process.env.TEST_PAYMENTS === 'sandbox' ? '' : process.env.TRANZAK_API_KEY;
     const publicUrl = publicBaseUrl(req);
     const returnUrl = publicUrl + '/api/payment/return';
     if (tranzakKey) {
@@ -824,6 +945,7 @@ app.post('/api/payment/init', async (req, res) => {
       ticket_code: ticket.ticket_code,
       status: 'pending',
       mode: 'sandbox',
+      mode_label: '[SANDBOX / TEST MODE]',
       operator: paymentOperator,
       amount_htg: amount,
       minutes: paidMinutes,
@@ -847,6 +969,7 @@ app.post('/api/payment/confirm', async (req, res) => {
     if (ticket.status === 'cancelled') return res.status(409).json({ error: 'Ticket annulé' });
 
     let serverConfirmed = false;
+    let sandboxMode = false;
     if (ticket.tranzak_transaction_id && process.env.TRANZAK_API_KEY) {
       const baseUrl = String(process.env.TRANZAK_BASE_URL || 'https://tranzak.co').replace(/\/$/, '');
       const verifyResponse = await fetch(baseUrl + '/api/gateway/v1/payments/' + encodeURIComponent(ticket.tranzak_transaction_id) + '/verify', {
@@ -856,6 +979,10 @@ app.post('/api/payment/confirm', async (req, res) => {
       const verified = await verifyResponse.json().catch(() => ({}));
       serverConfirmed = verifyResponse.ok && verified.success && verified.data && verified.data.status === 'completed';
     } else {
+      const paymentMode = process.env.PAYMENT_MODE || (process.env.NODE_ENV === 'production' ? 'disabled' : 'sandbox');
+      sandboxMode = (paymentMode === 'sandbox' || process.env.TEST_PAYMENTS === 'sandbox')
+        && (process.env.NODE_ENV !== 'production' || process.env.ENABLE_PAYMENT_SIMULATION === 'true');
+      if (!sandboxMode) return res.status(503).json({ error: 'Le mode [SANDBOX / TEST MODE] est désactivé' });
       const providedSignature = String((req.body || {}).payment_signature || '').trim();
       if (!providedSignature) return res.status(401).json({ error: 'payment_signature requis' });
       const paymentSecret = process.env.PAYMENT_WEBHOOK_SECRET || JWT_SECRET;
@@ -884,7 +1011,12 @@ app.post('/api/payment/confirm', async (req, res) => {
     }
 
     const confirmed = await callTickets.get('SELECT * FROM call_tickets WHERE ticket_code = ?', [ticketCode]);
-    res.json({ confirmed: true, ticket: confirmed, call_id: callId });
+    res.json({
+      confirmed: true,
+      ticket: confirmed,
+      call_id: callId,
+      ...(sandboxMode ? { mode_label: '[SANDBOX / TEST MODE]' } : {}),
+    });
   } catch (err) {
     res.status(500).json({ error: 'Confirmation impossible' });
   }

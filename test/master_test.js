@@ -6,8 +6,8 @@
  * 1. Intégrité du serveur (HTTP 200 + headers anti-cache) sur le port 5000.
  * 2. Intégrité de la base SQLite en mode WAL (insertion + lecture).
  * 3. WebSocket broadcast temps réel (ws://localhost:5000/ws).
- * 4. Validation syntaxe JS de public/app.js via `node --check`.
- * 5. Intégration du framework 3D réutilisable (balart_3d_engine.js).
+ * 4. Validation syntaxe JS de public/marketplace.js via `node --check`.
+ * 5. Intégration de public/marketplace.js dans index.html.
  */
 
 const fs = require('fs');
@@ -183,48 +183,34 @@ function testWebSocketBroadcast() {
 }
 
 /* -----------------------------------------------------------------------
-   TEST 4 — Validation syntaxe JS de public/app.js
+   TEST 4 — Validation syntaxe JS de public/marketplace.js
    ----------------------------------------------------------------------- */
 function testFrontendSyntax() {
   return new Promise((resolve) => {
-    const appJsPath = path.join(__dirname, '..', 'public', 'app.js');
-    execFile(process.execPath, ['--check', appJsPath], (err, stdout, stderr) => {
+    const marketplaceJsPath = path.join(__dirname, '..', 'public', 'marketplace.js');
+    execFile(process.execPath, ['--check', marketplaceJsPath], (err, stdout, stderr) => {
       const pass = !err;
-      record('Syntaxe JS valide — public/app.js (node --check)', pass, pass ? 'aucune erreur de syntaxe' : (stderr || (err && err.message)));
+      record('Syntaxe JS valide — public/marketplace.js (node --check)', pass, pass ? 'aucune erreur de syntaxe' : (stderr || (err && err.message)));
       resolve();
     });
   });
 }
 
 /* -----------------------------------------------------------------------
-   TEST 5 — Intégration du framework 3D réutilisable (balart_3d_engine.js)
+   TEST 5 — Intégration du frontend marketplace
    ----------------------------------------------------------------------- */
-function testEngine3DIntegration() {
-  return new Promise((resolve) => {
-    const enginePath = path.join(__dirname, '..', 'public', 'balart_3d_engine.js');
-    const indexPath = path.join(__dirname, '..', 'public', 'index.html');
+function testMarketplaceIntegration() {
+  const marketplaceJsPath = path.join(__dirname, '..', 'public', 'marketplace.js');
+  const indexPath = path.join(__dirname, '..', 'public', 'index.html');
+  const marketplaceExists = fs.existsSync(marketplaceJsPath);
+  record('Fichier public/marketplace.js présent', marketplaceExists, marketplaceJsPath);
 
-    const engineExists = fs.existsSync(enginePath);
-    record('Fichier public/balart_3d_engine.js présent', engineExists, enginePath);
-
-    let referencedInHtml = false;
-    try {
-      const html = fs.readFileSync(indexPath, 'utf8');
-      referencedInHtml = html.includes('balart_3d_engine.js');
-    } catch (e) { /* referencedInHtml reste false */ }
-    record('index.html référence balart_3d_engine.js', referencedInHtml);
-
-    if (!engineExists) {
-      record('Syntaxe JS valide — public/balart_3d_engine.js (node --check)', false, 'fichier introuvable');
-      return resolve();
-    }
-
-    execFile(process.execPath, ['--check', enginePath], (err, stdout, stderr) => {
-      const pass = !err;
-      record('Syntaxe JS valide — public/balart_3d_engine.js (node --check)', pass, pass ? 'aucune erreur de syntaxe' : (stderr || (err && err.message)));
-      resolve();
-    });
-  });
+  let referencedInHtml = false;
+  try {
+    const html = fs.readFileSync(indexPath, 'utf8');
+    referencedInHtml = html.includes('/marketplace.js');
+  } catch (e) { /* referencedInHtml reste false */ }
+  record('index.html référence marketplace.js', referencedInHtml);
 }
 
 /* -----------------------------------------------------------------------
@@ -241,7 +227,7 @@ async function main() {
   await testDatabaseIntegrity();
   await testWebSocketBroadcast();
   await testFrontendSyntax();
-  await testEngine3DIntegration();
+  testMarketplaceIntegration();
 
   await stopServerIfOwned();
 

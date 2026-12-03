@@ -22,7 +22,9 @@ function calculateSessionCharge(rateMinorPerMinute, durationSeconds) {
   if (!Number.isSafeInteger(durationSeconds) || durationSeconds < 0) {
     throw new RangeError('durationSeconds must be a non-negative safe integer');
   }
-  return (rate * BigInt(durationSeconds) + 30n) / 60n;
+  const charge = (rate * BigInt(durationSeconds) + 30n) / 60n;
+  if (charge > MAX_MINOR_UNITS) throw new RangeError('session charge exceeds the supported minor-unit limit');
+  return charge;
 }
 
 function splitCommission(grossMinor, commissionBasisPoints) {

@@ -82,7 +82,8 @@ CREATE TABLE IF NOT EXISTS session_intents (
   id TEXT PRIMARY KEY,
   client_id TEXT NOT NULL REFERENCES platform_users(id),
   interpreter_id TEXT NOT NULL REFERENCES interpreter_profiles(user_id),
-  mode TEXT NOT NULL CHECK (mode IN ('INSTANT', 'SCHEDULED')),
+  mode TEXT NOT NULL CHECK (mode IN ('SCHEDULED', 'INSTANT_OPI', 'INSTANT_VRI')),
+  source_language_code TEXT REFERENCES languages(code),
   language_code TEXT NOT NULL REFERENCES languages(code),
   specialty_id TEXT REFERENCES specialties(id),
   starts_at TIMESTAMPTZ,
@@ -99,7 +100,7 @@ CREATE TABLE IF NOT EXISTS sessions (
   intent_id TEXT NOT NULL UNIQUE REFERENCES session_intents(id),
   client_id TEXT NOT NULL REFERENCES platform_users(id),
   interpreter_id TEXT NOT NULL REFERENCES interpreter_profiles(user_id),
-  state TEXT NOT NULL CHECK (state IN ('REQUESTED', 'ESCROW_FUNDED', 'RINGING', 'IN_PROGRESS', 'COMPLETED')),
+  state TEXT NOT NULL CHECK (state IN ('REQUESTED', 'ESCROW_FUNDED', 'RINGING', 'IN_PROGRESS', 'COMPLETED', 'CANCELLED', 'DISPUTED')),
   rate_minor BIGINT NOT NULL CHECK (rate_minor > 0),
   currency CHAR(3) NOT NULL,
   room_token_hash TEXT NOT NULL,
@@ -111,6 +112,17 @@ CREATE TABLE IF NOT EXISTS sessions (
   interpreter_minor BIGINT NOT NULL DEFAULT 0 CHECK (interpreter_minor >= 0),
   created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+
+CREATE TABLE IF NOT EXISTS room_tokens (
+  id TEXT PRIMARY KEY,
+  session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+  user_id TEXT NOT NULL REFERENCES platform_users(id) ON DELETE CASCADE,
+  token_hash TEXT NOT NULL UNIQUE,
+  expires_at TIMESTAMPTZ NOT NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+CREATE INDEX IF NOT EXISTS room_tokens_session_user_idx ON room_tokens (session_id, user_id, expires_at);
 
 CREATE TABLE IF NOT EXISTS wallet_accounts (
   id TEXT PRIMARY KEY,
@@ -170,6 +182,12 @@ CREATE TABLE IF NOT EXISTS session_notes (
   body TEXT NOT NULL DEFAULT '',
   updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
   PRIMARY KEY (session_id, user_id)
+);
+
+CREATE TABLE IF NOT EXISTS platform_settings (
+  key TEXT PRIMARY KEY,
+  value TEXT NOT NULL,
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
 CREATE TABLE IF NOT EXISTS audit_log (

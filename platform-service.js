@@ -5,9 +5,9 @@ const bcrypt = require('bcryptjs');
 const jwt = require('jsonwebtoken');
 const db = require('./platform-db');
 const { calculateSessionCharge, splitCommission, toMinorUnits } = require('./domain/finance');
-const { assertSessionTransition } = require('./domain/session-state');
+const { assertSessionTransition } = require('./src/lib/state-machine');
 
-const SESSION_SECRET = process.env.JWT_SECRET || 'balart-v2-local-development-secret';
+const SESSION_SECRET = process.env.JWT_SECRET || 'balart-local-development-secret';
 const ROLE_SET = new Set(['CLIENT', 'INTERPRETER', 'ENTERPRISE']);
 const LANGUAGE_SET = new Set(['en', 'fr', 'ht', 'es']);
 const CURRENCY_PATTERN = /^[A-Z]{3}$/;
@@ -73,6 +73,10 @@ async function initialize() {
     throw new Error('DATABASE_URL must point to PostgreSQL in production');
   }
   await db.init();
+  await db.run(
+    `INSERT INTO platform_settings (key,value) VALUES (?,?) ON CONFLICT (key) DO NOTHING`,
+    ['commission_basis_points', String(COMMISSION_BASIS_POINTS)]
+  );
   const adminEmail = String(process.env.PLATFORM_ADMIN_EMAIL || '').trim().toLowerCase();
   const adminHandle = String(process.env.PLATFORM_ADMIN_HANDLE || '').trim();
   const adminPassword = String(process.env.PLATFORM_ADMIN_PASSWORD || '');
@@ -107,6 +111,9 @@ async function register(input) {
   const specialties = Array.isArray(input.specialties) ? [...new Set(input.specialties.map((id) => String(id).toLowerCase()))] : [];
   if (specialties.some((id) => !['medical', 'legal', 'business', 'support'].includes(id))) {
     throw new PlatformError(400, 'Spécialité invalide', 'INVALID_INPUT');
+  }
+  if (role === 'INTERPRETER' && (!languages.length || !specialties.length)) {
+    throw new PlatformError(400, 'Un interprète doit sélectionner au moins une langue et une spécialité', 'INVALID_INPUT');
   }
   const currency = assertCurrency(input.currency);
   const id = crypto.randomUUID();
@@ -144,6 +151,7 @@ async function register(input) {
           'INSERT INTO enterprise_members (enterprise_id,user_id,department_code) VALUES (?,?,?)',
           [enterpriseId, id, 'GENERAL']
         );
+        await createWalletAccounts(tx, id, currency);
       }
       await writeAudit(tx, id, 'USER_REGISTERED', 'user', id, { role });
       return { id, handle, email, role, status };
@@ -163,6 +171,12 @@ async function login(input) {
   }
   const token = jwt.sign({ sub: user.id, handle: user.handle, role: user.role, scope: 'platform' }, SESSION_SECRET, { expiresIn: '12h' });
   return { token, user: { id: user.id, handle: user.handle, email: user.email, role: user.role, status: user.status } };
+}
+
+async function getCurrentUser(userId) {
+  const user = await db.get('SELECT id,handle,email,role,status,created_at FROM platform_users WHERE id=?', [userId]);
+  if (!user) throw new PlatformError(404, 'Utilisateur introuvable', 'USER_NOT_FOUND');
+  return user;
 }
 
 async function createWalletAccounts(tx, userId, currency) {
@@ -192,7 +206,8 @@ async function addLedgerEntry(tx, accountId, sessionId, type, amountMinor, idemp
 }
 
 async function simulateTopup(userId, input) {
-  if (process.env.PAYMENT_MODE !== 'sandbox'
+  const paymentMode = process.env.PAYMENT_MODE || (process.env.NODE_ENV === 'production' ? 'disabled' : 'sandbox');
+  if (paymentMode !== 'sandbox'
     || (process.env.NODE_ENV === 'production' && process.env.ENABLE_PAYMENT_SIMULATION !== 'true')) {
     throw new PlatformError(403, 'Le paiement simulé est désactivé', 'SIMULATION_DISABLED');
   }
@@ -205,7 +220,14 @@ async function simulateTopup(userId, input) {
     const existing = await tx.get('SELECT * FROM payment_events WHERE idempotency_key=?', [idempotencyKey]);
     if (existing) {
       if (existing.user_id !== userId) throw new PlatformError(409, 'Clé idempotente déjà utilisée', 'IDEMPOTENCY_CONFLICT');
-      return { paymentId: existing.id, status: existing.status, amountMinor: String(existing.amount_minor), currency: existing.currency, duplicate: true };
+      return {
+        paymentId: existing.id,
+        status: existing.status,
+        amountMinor: String(existing.amount_minor),
+        currency: existing.currency,
+        modeLabel: '[SANDBOX / TEST MODE]',
+        duplicate: true,
+      };
     }
     const { available } = await getWalletAccounts(tx, userId, currency);
     const eventId = crypto.randomUUID();
@@ -217,14 +239,45 @@ async function simulateTopup(userId, input) {
     if (!paymentInsert.changes) {
       const duplicate = await tx.get('SELECT * FROM payment_events WHERE idempotency_key=?', [idempotencyKey]);
       if (!duplicate || duplicate.user_id !== userId) throw new PlatformError(409, 'Clé idempotente déjà utilisée', 'IDEMPOTENCY_CONFLICT');
-      return { paymentId: duplicate.id, status: duplicate.status, amountMinor: String(duplicate.amount_minor), currency: duplicate.currency, duplicate: true };
+      return {
+        paymentId: duplicate.id,
+        status: duplicate.status,
+        amountMinor: String(duplicate.amount_minor),
+        currency: duplicate.currency,
+        modeLabel: '[SANDBOX / TEST MODE]',
+        duplicate: true,
+      };
     }
     await tx.run('UPDATE wallet_accounts SET balance_minor=balance_minor+? WHERE id=?', [amount.toString(), available.id]);
     await addLedgerEntry(tx, available.id, null, 'SIMULATED_TOPUP', amount, `topup:${idempotencyKey}`);
     await writeAudit(tx, userId, 'WALLET_TOPUP_SIMULATED', 'payment', eventId, { amountMinor: amount.toString(), currency });
     const wallet = await tx.get('SELECT balance_minor FROM wallet_accounts WHERE id=?', [available.id]);
-    return { paymentId: eventId, status: 'SIMULATED', amountMinor: amount.toString(), currency, balanceMinor: String(wallet.balance_minor), duplicate: false };
+    return {
+      paymentId: eventId,
+      status: 'SIMULATED',
+      amountMinor: amount.toString(),
+      currency,
+      balanceMinor: String(wallet.balance_minor),
+      modeLabel: '[SANDBOX / TEST MODE]',
+      duplicate: false,
+    };
   });
+}
+
+async function getWallet(userId) {
+  const accounts = await db.all(
+    `SELECT currency,account_type,balance_minor FROM wallet_accounts
+     WHERE user_id=? ORDER BY currency,account_type`,
+    [userId]
+  );
+  return {
+    accounts: accounts.map((account) => ({
+      currency: account.currency,
+      accountType: account.account_type,
+      balanceMinor: String(account.balance_minor),
+    })),
+    paymentModeLabel: '[SANDBOX / TEST MODE]',
+  };
 }
 
 async function searchInterpreters(filters) {
@@ -236,6 +289,12 @@ async function searchInterpreters(filters) {
     where.push('EXISTS (SELECT 1 FROM interpreter_languages il WHERE il.interpreter_id=u.id AND il.language_code=?)');
     values.push(language);
   }
+  if (filters.sourceLanguage) {
+    const sourceLanguage = String(filters.sourceLanguage).toLowerCase();
+    if (!LANGUAGE_SET.has(sourceLanguage)) throw new PlatformError(400, 'Langue source invalide', 'INVALID_INPUT');
+    where.push('EXISTS (SELECT 1 FROM interpreter_languages sl WHERE sl.interpreter_id=u.id AND sl.language_code=?)');
+    values.push(sourceLanguage);
+  }
   if (filters.specialty) {
     const specialty = String(filters.specialty).toLowerCase();
     if (!['medical', 'legal', 'business', 'support'].includes(specialty)) throw new PlatformError(400, 'Spécialité invalide', 'INVALID_INPUT');
@@ -246,6 +305,10 @@ async function searchInterpreters(filters) {
     const maxRate = toMinorUnits(filters.maxRateMinor, 'maxRateMinor');
     where.push('p.rate_minor<=?');
     values.push(maxRate.toString());
+  }
+  const minRating = filters.minRating == null || filters.minRating === '' ? 0 : Number(filters.minRating);
+  if (!Number.isFinite(minRating) || minRating < 0 || minRating > 5) {
+    throw new PlatformError(400, 'La note minimale doit être comprise entre 0 et 5', 'INVALID_INPUT');
   }
   const rows = await db.all(
     `SELECT u.id,u.handle,p.bio,p.avatar_url,p.rate_minor,p.currency,p.rating_sum,p.rating_count,
@@ -269,6 +332,14 @@ async function searchInterpreters(filters) {
     if (filters.online === 'true' && !online) continue;
     const ratingCount = Number(row.rating_count);
     const ratingSum = Number(row.rating_sum);
+    const rating = ratingCount ? ratingSum / ratingCount : null;
+    if (rating != null && rating < minRating) continue;
+    const nextSlot = await db.get(
+      `SELECT starts_at,ends_at FROM availability_slots
+       WHERE interpreter_id=? AND status='AVAILABLE' AND starts_at>=?
+       ORDER BY starts_at ASC LIMIT 1`,
+      [row.id, new Date().toISOString()]
+    );
     result.push({
       id: row.id,
       handle: row.handle,
@@ -276,22 +347,56 @@ async function searchInterpreters(filters) {
       avatarUrl: row.avatar_url,
       rateMinor: String(row.rate_minor),
       currency: row.currency,
-      rating: ratingCount ? ratingSum / ratingCount : null,
+      rating,
       ratingCount,
       status: online ? 'ONLINE' : (row.presence_status === 'BUSY' && Date.now() - heartbeat <= 45000 ? 'BUSY' : 'OFFLINE'),
       languages,
       specialties,
+      nextSlot: nextSlot || null,
     });
   }
   return result;
 }
 
+async function getAgentProfile(interpreterId) {
+  const agents = await searchInterpreters({});
+  const agent = agents.find((item) => item.id === interpreterId);
+  if (!agent) throw new PlatformError(404, 'Interprète introuvable', 'INTERPRETER_NOT_FOUND');
+  const profile = await db.get(
+    'SELECT bio,avatar_url,rate_minor,currency,rating_sum,rating_count FROM interpreter_profiles WHERE user_id=?',
+    [interpreterId]
+  );
+  const reviews = await db.all(
+    `SELECT r.rating,r.comment,r.created_at,u.handle AS client_handle
+     FROM reviews r JOIN platform_users u ON u.id=r.client_id
+     WHERE r.interpreter_id=? ORDER BY r.created_at DESC LIMIT 50`,
+    [interpreterId]
+  );
+  agent.bio = profile.bio;
+  agent.avatarUrl = profile.avatar_url;
+  agent.rateMinor = String(profile.rate_minor);
+  agent.currency = profile.currency;
+  agent.reviews = reviews.map((review) => ({
+    rating: Number(review.rating),
+    comment: review.comment,
+    clientHandle: review.client_handle,
+    createdAt: review.created_at,
+    verified: true,
+  }));
+  agent.availability = await listAvailability(interpreterId);
+  return agent;
+}
+
 async function createIntent(clientId, input) {
   const interpreterId = assertText(input.interpreterId, 'Interprète', 1, 64);
   const mode = String(input.mode || '').toUpperCase();
-  if (!['INSTANT', 'SCHEDULED'].includes(mode)) throw new PlatformError(400, 'Mode de session invalide', 'INVALID_INPUT');
+  if (!['INSTANT_OPI', 'INSTANT_VRI', 'SCHEDULED'].includes(mode)) {
+    throw new PlatformError(400, 'Mode de session invalide', 'INVALID_INPUT');
+  }
   const language = String(input.language || '').toLowerCase();
   if (!LANGUAGE_SET.has(language)) throw new PlatformError(400, 'Langue invalide', 'INVALID_INPUT');
+  const sourceLanguage = String(input.sourceLanguage || input.language || '').toLowerCase();
+  if (!LANGUAGE_SET.has(sourceLanguage)) throw new PlatformError(400, 'Langue source invalide', 'INVALID_INPUT');
   const durationSeconds = Number(input.durationSeconds);
   if (!Number.isSafeInteger(durationSeconds) || durationSeconds < 60 || durationSeconds > 21600) {
     throw new PlatformError(400, 'La durée doit être comprise entre 60 et 21600 secondes', 'INVALID_INPUT');
@@ -306,11 +411,11 @@ async function createIntent(clientId, input) {
   }
   const result = await db.transaction(async (tx) => {
     const profile = await tx.get(
-      'SELECT p.rate_minor,p.currency FROM interpreter_profiles p WHERE p.user_id=? AND p.approval_status=?',
+      `SELECT p.rate_minor,p.currency FROM interpreter_profiles p WHERE p.user_id=? AND p.approval_status=?${db.isPostgres && mode === 'SCHEDULED' ? ' FOR UPDATE' : ''}`,
       [interpreterId, 'APPROVED']
     );
     if (!profile) throw new PlatformError(404, 'Interprète indisponible', 'INTERPRETER_NOT_FOUND');
-    if (mode === 'INSTANT') {
+    if (mode !== 'SCHEDULED') {
       const presence = await tx.get('SELECT status,heartbeat_at FROM agent_presence WHERE interpreter_id=?', [interpreterId]);
       if (!presence || presence.status !== 'ONLINE' || Date.now() - new Date(presence.heartbeat_at).getTime() > 45000) {
         throw new PlatformError(409, 'Cet interprète n’est pas disponible en direct', 'INTERPRETER_OFFLINE');
@@ -325,12 +430,15 @@ async function createIntent(clientId, input) {
     }
     const rate = toMinorUnits(profile.rate_minor, 'rateMinor');
     const estimated = calculateSessionCharge(rate, durationSeconds);
-    const id = crypto.randomUUID();
+    const id = input.intentId == null ? crypto.randomUUID() : assertText(String(input.intentId), 'Identifiant d’intention', 36, 36);
+    if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(id)) {
+      throw new PlatformError(400, 'Identifiant d’intention invalide', 'INVALID_INPUT');
+    }
     await tx.run(
       `INSERT INTO session_intents
-       (id,client_id,interpreter_id,mode,language_code,specialty_id,starts_at,duration_seconds,rate_minor,estimated_minor,currency)
-       VALUES (?,?,?,?,?,?,?,?,?,?,?)`,
-      [id, clientId, interpreterId, mode, language, specialtyId, startsAt ? startsAt.toISOString() : null,
+       (id,client_id,interpreter_id,mode,source_language_code,language_code,specialty_id,starts_at,duration_seconds,rate_minor,estimated_minor,currency)
+       VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`,
+      [id, clientId, interpreterId, mode, sourceLanguage, language, specialtyId, startsAt ? startsAt.toISOString() : null,
         durationSeconds, rate.toString(), estimated.toString(), profile.currency]
     );
     await writeAudit(tx, clientId, 'SESSION_INTENT_CREATED', 'intent', id, { mode, interpreterId, estimatedMinor: estimated.toString() });
@@ -338,6 +446,7 @@ async function createIntent(clientId, input) {
       id,
       interpreterId,
       mode,
+      sourceLanguage,
       language,
       startsAt: startsAt ? startsAt.toISOString() : null,
       durationSeconds,
@@ -350,6 +459,33 @@ async function createIntent(clientId, input) {
   return result;
 }
 
+async function getIntent(clientId, intentId) {
+  const intent = await db.get(
+    `SELECT i.id,i.interpreter_id,i.mode,i.source_language_code,i.language_code,i.specialty_id,i.starts_at,
+      i.duration_seconds,i.rate_minor,i.estimated_minor,i.currency,i.status,u.handle AS interpreter_handle
+     FROM session_intents i JOIN platform_users u ON u.id=i.interpreter_id
+     WHERE i.id=? AND i.client_id=?`,
+    [intentId, clientId]
+  );
+  if (!intent) throw new PlatformError(404, 'Intention introuvable', 'INTENT_NOT_FOUND');
+  return {
+    id: intent.id,
+    interpreterId: intent.interpreter_id,
+    interpreterHandle: intent.interpreter_handle,
+    mode: intent.mode,
+    sourceLanguage: intent.source_language_code || intent.language_code,
+    language: intent.language_code,
+    specialty: intent.specialty_id,
+    startsAt: intent.starts_at,
+    durationSeconds: Number(intent.duration_seconds),
+    rateMinor: String(intent.rate_minor),
+    estimatedMinor: String(intent.estimated_minor),
+    currency: intent.currency,
+    status: intent.status,
+    paymentModeLabel: '[SANDBOX / TEST MODE]',
+  };
+}
+
 async function checkout(clientId, intentId) {
   return db.transaction(async (tx) => {
     const lock = db.isPostgres ? ' FOR UPDATE' : '';
@@ -357,6 +493,18 @@ async function checkout(clientId, intentId) {
     if (!intent || intent.client_id !== clientId) throw new PlatformError(404, 'Intention introuvable', 'INTENT_NOT_FOUND');
     if (intent.status !== 'OPEN') throw new PlatformError(409, 'Cette intention a déjà été validée', 'INTENT_ALREADY_USED');
     const amount = toMinorUnits(intent.estimated_minor, 'estimatedMinor');
+    if (intent.mode === 'SCHEDULED') {
+      const slotUpdate = await tx.run(
+        `UPDATE availability_slots SET status='BOOKED'
+         WHERE id=(
+           SELECT id FROM availability_slots
+           WHERE interpreter_id=? AND status='AVAILABLE' AND starts_at<=? AND ends_at>=?
+           ORDER BY starts_at ASC LIMIT 1
+         ) AND status='AVAILABLE'`,
+        [intent.interpreter_id, intent.starts_at, new Date(new Date(intent.starts_at).getTime() + Number(intent.duration_seconds) * 1000).toISOString()]
+      );
+      if (!slotUpdate.changes) throw new PlatformError(409, 'Créneau réservé entre-temps', 'SLOT_UNAVAILABLE');
+    }
     const { available, escrow } = await getWalletAccounts(tx, clientId, intent.currency);
     const availableBalance = toMinorUnits(available.balance_minor, 'availableBalance');
     if (availableBalance < amount) throw new PlatformError(402, 'Solde insuffisant : rechargez le portefeuille avant de réserver', 'INSUFFICIENT_FUNDS');
@@ -364,17 +512,23 @@ async function checkout(clientId, intentId) {
     const sessionId = crypto.randomUUID();
     const roomToken = jwt.sign({
       type: 'room',
+      sub: clientId,
       sessionId,
       clientId,
       interpreterId: intent.interpreter_id,
     }, SESSION_SECRET, { expiresIn: '12h', jwtid: crypto.randomUUID() });
     const roomTokenHash = crypto.createHash('sha256').update(roomToken).digest('hex');
+    const roomTokenExpiresAt = new Date(Date.now() + 12 * 60 * 60 * 1000).toISOString();
     let state = 'REQUESTED';
     await tx.run(
       `INSERT INTO sessions
        (id,intent_id,client_id,interpreter_id,state,rate_minor,currency,room_token_hash)
        VALUES (?,?,?,?,?,?,?,?)`,
       [sessionId, intent.id, clientId, intent.interpreter_id, state, String(intent.rate_minor), intent.currency, roomTokenHash]
+    );
+    await tx.run(
+      'INSERT INTO room_tokens (id,session_id,user_id,token_hash,expires_at) VALUES (?,?,?,?,?)',
+      [crypto.randomUUID(), sessionId, clientId, roomTokenHash, roomTokenExpiresAt]
     );
     state = assertSessionTransition(state, 'ESCROW_FUNDED');
     await tx.run('UPDATE sessions SET state=? WHERE id=?', [state, sessionId]);
@@ -383,15 +537,15 @@ async function checkout(clientId, intentId) {
     await addLedgerEntry(tx, available.id, sessionId, 'ESCROW_FUND', -amount, `escrow-out:${sessionId}`);
     await addLedgerEntry(tx, escrow.id, sessionId, 'ESCROW_FUND', amount, `escrow-in:${sessionId}`);
     await tx.run('UPDATE session_intents SET status=? WHERE id=?', ['CHECKED_OUT', intent.id]);
-    if (intent.mode === 'SCHEDULED') {
-      await tx.run(
-        `UPDATE availability_slots SET status='BOOKED'
-         WHERE interpreter_id=? AND status='AVAILABLE' AND starts_at<=? AND ends_at>=?`,
-        [intent.interpreter_id, intent.starts_at, new Date(new Date(intent.starts_at).getTime() + Number(intent.duration_seconds) * 1000).toISOString()]
-      );
-    }
     await writeAudit(tx, clientId, 'SESSION_ESCROW_FUNDED', 'session', sessionId, { amountMinor: amount.toString(), currency: intent.currency });
-    return { sessionId, state, roomToken, amountMinor: amount.toString(), currency: intent.currency };
+    return {
+      sessionId,
+      state,
+      roomToken,
+      amountMinor: amount.toString(),
+      currency: intent.currency,
+      paymentModeLabel: '[SANDBOX / TEST MODE]',
+    };
   });
 }
 
@@ -404,10 +558,40 @@ async function transitionSession(sessionId, actorId, nextState) {
       throw new PlatformError(403, 'Accès refusé', 'FORBIDDEN');
     }
     const state = assertSessionTransition(session.state, nextState);
-    if (nextState === 'RINGING' && session.interpreter_id !== actorId) {
+    if (nextState === 'CANCELLED') {
+      if (session.state === 'IN_PROGRESS') {
+        if (!session.started_at) throw new PlatformError(409, 'L’heure de début de session est manquante', 'INVALID_SESSION_STATE');
+        const durationSeconds = Math.max(0, Math.floor((Date.now() - new Date(session.started_at).getTime()) / 1000));
+        return settleSession(tx, actorId, session, state, durationSeconds);
+      }
+      const { available, escrow } = await getWalletAccounts(tx, session.client_id, session.currency);
+      const heldResult = await tx.get(
+        `SELECT COALESCE(SUM(amount_minor),0) AS held FROM ledger_entries
+         WHERE account_id=? AND session_id=? AND amount_minor>0 AND entry_type IN ('ESCROW_FUND','ESCROW_TOPUP')`,
+        [escrow.id, sessionId]
+      );
+      const held = toMinorUnits(heldResult.held, 'escrowedAmount');
+      if (held > 0n) {
+        await tx.run('UPDATE wallet_accounts SET balance_minor=balance_minor-? WHERE id=?', [held.toString(), escrow.id]);
+        await tx.run('UPDATE wallet_accounts SET balance_minor=balance_minor+? WHERE id=?', [held.toString(), available.id]);
+        await addLedgerEntry(tx, escrow.id, sessionId, 'CANCELLED_REFUND', -held, `cancel-escrow:${sessionId}`);
+        await addLedgerEntry(tx, available.id, sessionId, 'CANCELLED_REFUND', held, `cancel-refund:${sessionId}`);
+      }
+      await tx.run('UPDATE sessions SET state=? WHERE id=?', [state, sessionId]);
+      await tx.run(
+        `UPDATE availability_slots SET status='CANCELLED'
+         WHERE status='BOOKED' AND interpreter_id=? AND starts_at=(SELECT starts_at FROM session_intents WHERE id=?)`,
+        [session.interpreter_id, session.intent_id]
+      );
+      await writeAudit(tx, actorId, 'SESSION_CANCELLED', 'session', sessionId, { previousState: session.state });
+      return { sessionId, state };
+    } else if (nextState === 'DISPUTED') {
+      await tx.run('UPDATE sessions SET state=? WHERE id=?', [state, sessionId]);
+      await writeAudit(tx, actorId, 'SESSION_DISPUTED', 'session', sessionId, { previousState: session.state });
+      return { sessionId, state };
+    } else if (nextState === 'RINGING' && session.interpreter_id !== actorId) {
       throw new PlatformError(403, 'Seul l’interprète peut accepter l’appel', 'FORBIDDEN');
-    }
-    if (nextState === 'IN_PROGRESS') {
+    } else if (nextState === 'IN_PROGRESS') {
       await tx.run('UPDATE sessions SET state=?,started_at=? WHERE id=?', [state, new Date().toISOString(), sessionId]);
       await tx.run('UPDATE agent_presence SET status=?,heartbeat_at=? WHERE interpreter_id=?', ['BUSY', new Date().toISOString(), session.interpreter_id]);
     } else {
@@ -455,56 +639,99 @@ async function completeSession(actorId, sessionId) {
       throw new PlatformError(409, 'Seule une session en cours peut être clôturée', 'INVALID_SESSION_STATE');
     }
     const durationSeconds = Math.max(0, Math.floor((Date.now() - new Date(session.started_at).getTime()) / 1000));
-    const gross = calculateSessionCharge(session.rate_minor, durationSeconds);
-    const split = splitCommission(gross, COMMISSION_BASIS_POINTS);
-    const { escrow } = await getWalletAccounts(tx, session.client_id, session.currency);
-    const escrowed = await tx.get(
-      `SELECT COALESCE(SUM(amount_minor),0) AS held FROM ledger_entries
-       WHERE account_id=? AND session_id=? AND amount_minor>0 AND entry_type IN ('ESCROW_FUND','ESCROW_TOPUP')`,
-      [escrow.id, sessionId]
-    );
-    const held = toMinorUnits(escrowed.held, 'escrowedAmount');
-    if (held < gross) {
-      throw new PlatformError(402, 'Séquestre insuffisant : la session doit être rechargée avant clôture', 'ESCROW_INSUFFICIENT');
-    }
-    const unused = held - gross;
-    const { available } = await getWalletAccounts(tx, session.client_id, session.currency);
-    const { available: interpreterAvailable } = await getWalletAccounts(tx, session.interpreter_id, session.currency);
-    if (!interpreterAvailable) throw new Error('Interpreter wallet is not initialized');
-    const platformId = `platform-revenue-${session.currency}`;
-    await tx.run(
-      `INSERT INTO wallet_accounts (id,user_id,currency,account_type,balance_minor)
-       VALUES (?,NULL,?,'PLATFORM',0) ON CONFLICT (id) DO NOTHING`,
-      [platformId, session.currency]
-    );
-    const platformAccount = await tx.get('SELECT * FROM wallet_accounts WHERE id=?', [platformId]);
-
-    await tx.run('UPDATE wallet_accounts SET balance_minor=balance_minor-? WHERE id=?', [held.toString(), escrow.id]);
-    if (unused > 0n) await tx.run('UPDATE wallet_accounts SET balance_minor=balance_minor+? WHERE id=?', [unused.toString(), available.id]);
-    if (split.interpreterMinor > 0n) {
-      await tx.run('UPDATE wallet_accounts SET balance_minor=balance_minor+? WHERE id=?', [split.interpreterMinor.toString(), interpreterAvailable.id]);
-    }
-    if (split.commissionMinor > 0n) {
-      await tx.run('UPDATE wallet_accounts SET balance_minor=balance_minor+? WHERE id=?', [split.commissionMinor.toString(), platformAccount.id]);
-    }
-    await addLedgerEntry(tx, escrow.id, sessionId, 'SESSION_SETTLEMENT', -held, `settlement-escrow:${sessionId}`);
-    if (unused > 0n) await addLedgerEntry(tx, available.id, sessionId, 'ESCROW_REFUND', unused, `settlement-refund:${sessionId}`);
-    if (split.interpreterMinor > 0n) await addLedgerEntry(tx, interpreterAvailable.id, sessionId, 'INTERPRETER_EARNINGS', split.interpreterMinor, `settlement-interpreter:${sessionId}`);
-    if (split.commissionMinor > 0n) await addLedgerEntry(tx, platformAccount.id, sessionId, 'PLATFORM_COMMISSION', split.commissionMinor, `settlement-platform:${sessionId}`);
     const state = assertSessionTransition(session.state, 'COMPLETED');
+    return settleSession(tx, actorId, session, state, durationSeconds);
+  });
+}
+
+async function getCommissionBasisPoints(tx) {
+  const setting = await tx.get('SELECT value FROM platform_settings WHERE key=?', ['commission_basis_points']);
+  const value = Number(setting ? setting.value : COMMISSION_BASIS_POINTS);
+  if (!Number.isInteger(value) || value < 0 || value > 10000) {
+    throw new Error('Stored commission rate is outside the valid basis-point range');
+  }
+  return value;
+}
+
+async function settleSession(tx, actorId, session, finalState, durationSeconds) {
+  const gross = calculateSessionCharge(session.rate_minor, durationSeconds);
+  const split = splitCommission(gross, await getCommissionBasisPoints(tx));
+  const { escrow } = await getWalletAccounts(tx, session.client_id, session.currency);
+  const escrowed = await tx.get(
+    `SELECT COALESCE(SUM(amount_minor),0) AS held FROM ledger_entries
+     WHERE account_id=? AND session_id=? AND amount_minor>0 AND entry_type IN ('ESCROW_FUND','ESCROW_TOPUP')`,
+    [escrow.id, session.id]
+  );
+  const held = toMinorUnits(escrowed.held, 'escrowedAmount');
+  if (held < gross) {
+    throw new PlatformError(402, 'Séquestre insuffisant : rechargez le portefeuille avant la clôture', 'ESCROW_INSUFFICIENT');
+  }
+  const unused = held - gross;
+  const { available } = await getWalletAccounts(tx, session.client_id, session.currency);
+  const { available: interpreterAvailable } = await getWalletAccounts(tx, session.interpreter_id, session.currency);
+  const platformId = `platform-revenue-${session.currency}`;
+  await tx.run(
+    `INSERT INTO wallet_accounts (id,user_id,currency,account_type,balance_minor)
+     VALUES (?,NULL,?,'PLATFORM',0) ON CONFLICT (id) DO NOTHING`,
+    [platformId, session.currency]
+  );
+  const platformAccount = await tx.get('SELECT * FROM wallet_accounts WHERE id=?', [platformId]);
+
+  await tx.run('UPDATE wallet_accounts SET balance_minor=balance_minor-? WHERE id=?', [held.toString(), escrow.id]);
+  if (unused > 0n) await tx.run('UPDATE wallet_accounts SET balance_minor=balance_minor+? WHERE id=?', [unused.toString(), available.id]);
+  if (split.interpreterMinor > 0n) {
+    await tx.run('UPDATE wallet_accounts SET balance_minor=balance_minor+? WHERE id=?', [split.interpreterMinor.toString(), interpreterAvailable.id]);
+  }
+  if (split.commissionMinor > 0n) {
+    await tx.run('UPDATE wallet_accounts SET balance_minor=balance_minor+? WHERE id=?', [split.commissionMinor.toString(), platformAccount.id]);
+  }
+  await addLedgerEntry(tx, escrow.id, session.id, `SESSION_${finalState}`, -held, `settlement-escrow:${session.id}`);
+  if (unused > 0n) await addLedgerEntry(tx, available.id, session.id, 'ESCROW_REFUND', unused, `settlement-refund:${session.id}`);
+  if (split.interpreterMinor > 0n) await addLedgerEntry(tx, interpreterAvailable.id, session.id, 'INTERPRETER_EARNINGS', split.interpreterMinor, `settlement-interpreter:${session.id}`);
+  if (split.commissionMinor > 0n) await addLedgerEntry(tx, platformAccount.id, session.id, 'PLATFORM_COMMISSION', split.commissionMinor, `settlement-platform:${session.id}`);
+  const now = new Date().toISOString();
+  await tx.run(
+    `UPDATE sessions SET state=?,ended_at=?,duration_seconds=?,gross_minor=?,commission_minor=?,interpreter_minor=?
+     WHERE id=?`,
+    [finalState, now, durationSeconds, gross.toString(), split.commissionMinor.toString(),
+      split.interpreterMinor.toString(), session.id]
+  );
+  await tx.run('UPDATE agent_presence SET status=?,heartbeat_at=? WHERE interpreter_id=?', ['ONLINE', now, session.interpreter_id]);
+  await writeAudit(tx, actorId, `SESSION_${finalState}`, 'session', session.id, {
+    durationSeconds,
+    grossMinor: gross.toString(),
+    commissionMinor: split.commissionMinor.toString(),
+    interpreterMinor: split.interpreterMinor.toString(),
+  });
+  const settled = await tx.get('SELECT * FROM sessions WHERE id=?', [session.id]);
+  return buildRecap(tx, settled);
+}
+
+async function issueRoomToken(userId, sessionId) {
+  return db.transaction(async (tx) => {
+    const lock = db.isPostgres ? ' FOR UPDATE' : '';
+    const session = await tx.get(`SELECT * FROM sessions WHERE id=?${lock}`, [sessionId]);
+    if (!session || (session.client_id !== userId && session.interpreter_id !== userId)) {
+      throw new PlatformError(404, 'Session introuvable', 'SESSION_NOT_FOUND');
+    }
+    if (!['ESCROW_FUNDED', 'IN_PROGRESS'].includes(session.state)) {
+      throw new PlatformError(409, 'La session n’autorise pas encore la signalisation WebRTC', 'ROOM_STATE_BLOCKED');
+    }
+    const roomToken = jwt.sign({
+      type: 'room',
+      sub: userId,
+      sessionId,
+      clientId: session.client_id,
+      interpreterId: session.interpreter_id,
+    }, SESSION_SECRET, { expiresIn: '12h', jwtid: crypto.randomUUID() });
+    const tokenHash = crypto.createHash('sha256').update(roomToken).digest('hex');
+    const expiresAt = new Date(Date.now() + 12 * 60 * 60 * 1000).toISOString();
     await tx.run(
-      `UPDATE sessions SET state=?,ended_at=?,duration_seconds=?,gross_minor=?,commission_minor=?,interpreter_minor=?
-       WHERE id=?`,
-      [state, new Date().toISOString(), durationSeconds, gross.toString(), split.commissionMinor.toString(),
-        split.interpreterMinor.toString(), sessionId]
+      'INSERT INTO room_tokens (id,session_id,user_id,token_hash,expires_at) VALUES (?,?,?,?,?)',
+      [crypto.randomUUID(), sessionId, userId, tokenHash, expiresAt]
     );
-    await tx.run('UPDATE agent_presence SET status=?,heartbeat_at=? WHERE interpreter_id=?', ['ONLINE', new Date().toISOString(), session.interpreter_id]);
-    await writeAudit(tx, actorId, 'SESSION_COMPLETED', 'session', sessionId, {
-      durationSeconds, grossMinor: gross.toString(), commissionMinor: split.commissionMinor.toString(),
-      interpreterMinor: split.interpreterMinor.toString(),
-    });
-    const completed = await tx.get('SELECT * FROM sessions WHERE id=?', [sessionId]);
-    return buildRecap(tx, completed);
+    await writeAudit(tx, userId, 'ROOM_TOKEN_ISSUED', 'session', sessionId, {});
+    return { roomToken, sessionId, expiresAt };
   });
 }
 
@@ -518,6 +745,7 @@ async function buildRecap(tx, session) {
     commissionMinor: String(session.commission_minor),
     interpreterMinor: String(session.interpreter_minor),
     currency: session.currency,
+    paymentModeLabel: '[SANDBOX / TEST MODE]',
     review: review || null,
   };
 }
@@ -549,12 +777,18 @@ async function setPresence(interpreterId, status) {
   if (!['ONLINE', 'BUSY', 'OFFLINE'].includes(normalized)) throw new PlatformError(400, 'Statut de présence invalide', 'INVALID_INPUT');
   const profile = await db.get('SELECT user_id FROM interpreter_profiles WHERE user_id=?', [interpreterId]);
   if (!profile) throw new PlatformError(404, 'Profil interprète introuvable', 'PROFILE_NOT_FOUND');
+  const activeSession = await db.get(
+    `SELECT id FROM sessions WHERE interpreter_id=? AND state IN ('RINGING','IN_PROGRESS') LIMIT 1`,
+    [interpreterId]
+  );
+  const effectiveStatus = activeSession ? 'BUSY' : normalized;
+  const heartbeatAt = new Date().toISOString();
   await db.run(
     `INSERT INTO agent_presence (interpreter_id,status,heartbeat_at) VALUES (?,?,?)
      ON CONFLICT (interpreter_id) DO UPDATE SET status=excluded.status,heartbeat_at=excluded.heartbeat_at`,
-    [interpreterId, normalized, new Date().toISOString()]
+    [interpreterId, effectiveStatus, heartbeatAt]
   );
-  return { status: normalized, heartbeatAt: new Date().toISOString() };
+  return { status: effectiveStatus, heartbeatAt };
 }
 
 async function setAvailability(interpreterId, slots) {
@@ -611,8 +845,78 @@ async function approveInterpreter(actorId, interpreterId, approvalStatus) {
     const profile = await tx.get('SELECT user_id FROM interpreter_profiles WHERE user_id=?', [interpreterId]);
     if (!profile) throw new PlatformError(404, 'Profil interprète introuvable', 'PROFILE_NOT_FOUND');
     await tx.run('UPDATE interpreter_profiles SET approval_status=? WHERE user_id=?', [status, interpreterId]);
+    await tx.run(
+      'UPDATE platform_users SET status=? WHERE id=?',
+      [status === 'APPROVED' ? 'ACTIVE' : 'PENDING', interpreterId]
+    );
     await writeAudit(tx, actorId, 'INTERPRETER_REVIEWED', 'interpreter', interpreterId, { approvalStatus: status });
     return { interpreterId, approvalStatus: status };
+  });
+}
+
+async function updateInterpreterRate(interpreterId, input) {
+  const rate = toMinorUnits(input.rateMinor, 'rateMinor');
+  if (rate === 0n) throw new PlatformError(400, 'Le tarif doit être supérieur à zéro', 'INVALID_INPUT');
+  const currency = assertCurrency(input.currency);
+  return db.transaction(async (tx) => {
+    const profile = await tx.get('SELECT user_id FROM interpreter_profiles WHERE user_id=?', [interpreterId]);
+    if (!profile) throw new PlatformError(404, 'Profil interprète introuvable', 'PROFILE_NOT_FOUND');
+    await tx.run('UPDATE interpreter_profiles SET rate_minor=?,currency=? WHERE user_id=?', [rate.toString(), currency, interpreterId]);
+    await writeAudit(tx, interpreterId, 'INTERPRETER_RATE_UPDATED', 'interpreter', interpreterId, {
+      rateMinor: rate.toString(),
+      currency,
+    });
+    return { rateMinor: rate.toString(), currency };
+  });
+}
+
+async function addEnterpriseMember(ownerId, input) {
+  const email = assertText(input.email, 'E-mail du membre', 5, 254).toLowerCase();
+  const departmentCode = assertText(input.departmentCode || 'GENERAL', 'Code département', 2, 40).toUpperCase();
+  if (!/^[A-Z0-9_-]+$/.test(departmentCode)) {
+    throw new PlatformError(400, 'Code département invalide', 'INVALID_INPUT');
+  }
+  return db.transaction(async (tx) => {
+    const enterprise = await tx.get(
+      `SELECT e.id FROM enterprises e JOIN enterprise_members m ON m.enterprise_id=e.id
+       WHERE e.owner_user_id=? AND m.user_id=? ORDER BY e.created_at LIMIT 1`,
+      [ownerId, ownerId]
+    );
+    if (!enterprise) throw new PlatformError(404, 'Entreprise introuvable', 'ENTERPRISE_NOT_FOUND');
+    const member = await tx.get('SELECT id,handle,role FROM platform_users WHERE email=?', [email]);
+    if (!member || member.role !== 'CLIENT') {
+      throw new PlatformError(404, 'Aucun compte client trouvé pour cet e-mail', 'CLIENT_NOT_FOUND');
+    }
+    await tx.run(
+      `INSERT INTO enterprise_members (enterprise_id,user_id,department_code) VALUES (?,?,?)
+       ON CONFLICT (enterprise_id,user_id) DO UPDATE SET department_code=excluded.department_code`,
+      [enterprise.id, member.id, departmentCode]
+    );
+    await writeAudit(tx, ownerId, 'ENTERPRISE_MEMBER_ADDED', 'enterprise', enterprise.id, {
+      memberId: member.id,
+      departmentCode,
+    });
+    return { userId: member.id, handle: member.handle, departmentCode };
+  });
+}
+
+async function updateCommission(actorId, input) {
+  const basisPoints = Number(input.basisPoints);
+  if (!Number.isInteger(basisPoints) || basisPoints < 0 || basisPoints > 10000) {
+    throw new PlatformError(400, 'La commission doit être comprise entre 0 et 10000 points de base', 'INVALID_INPUT');
+  }
+  return db.transaction(async (tx) => {
+    const previous = await getCommissionBasisPoints(tx);
+    await tx.run(
+      `INSERT INTO platform_settings (key,value,updated_at) VALUES (?,?,?)
+       ON CONFLICT (key) DO UPDATE SET value=excluded.value,updated_at=excluded.updated_at`,
+      ['commission_basis_points', String(basisPoints), new Date().toISOString()]
+    );
+    await writeAudit(tx, actorId, 'PLATFORM_COMMISSION_UPDATED', 'platform', 'commission', {
+      previousBasisPoints: previous,
+      basisPoints,
+    });
+    return { basisPoints, percentage: basisPoints / 100 };
   });
 }
 
@@ -620,8 +924,10 @@ async function listDashboard(user) {
   if (user.role === 'CLIENT') {
     const wallets = await db.all('SELECT currency,account_type,balance_minor FROM wallet_accounts WHERE user_id=?', [user.id]);
     const sessions = await db.all(
-      `SELECT id,state,interpreter_id,currency,gross_minor,created_at,started_at,ended_at
-       FROM sessions WHERE client_id=? ORDER BY created_at DESC LIMIT 100`,
+      `SELECT s.id,s.state,s.interpreter_id,u.handle AS interpreter_handle,s.currency,s.rate_minor,
+        s.duration_seconds,s.gross_minor,s.commission_minor,s.created_at,s.started_at,s.ended_at
+       FROM sessions s JOIN platform_users u ON u.id=s.interpreter_id
+       WHERE s.client_id=? ORDER BY s.created_at DESC LIMIT 100`,
       [user.id]
     );
     return { wallets, sessions };
@@ -631,8 +937,10 @@ async function listDashboard(user) {
     const presence = await db.get('SELECT * FROM agent_presence WHERE interpreter_id=?', [user.id]);
     const wallets = await db.all('SELECT currency,balance_minor FROM wallet_accounts WHERE user_id=? AND account_type=?', [user.id, 'AVAILABLE']);
     const sessions = await db.all(
-      `SELECT id,state,client_id,currency,gross_minor,created_at,started_at,ended_at
-       FROM sessions WHERE interpreter_id=? ORDER BY created_at DESC LIMIT 100`,
+      `SELECT s.id,s.state,s.client_id,u.handle AS client_handle,s.currency,s.rate_minor,
+        s.duration_seconds,s.gross_minor,s.interpreter_minor,s.created_at,s.started_at,s.ended_at
+       FROM sessions s JOIN platform_users u ON u.id=s.client_id
+       WHERE s.interpreter_id=? ORDER BY s.created_at DESC LIMIT 100`,
       [user.id]
     );
     return { profile, presence, wallets, sessions };
@@ -644,8 +952,27 @@ async function listDashboard(user) {
       [user.id]
     );
     if (!enterprise) return { enterprise: null, members: [], sessions: [] };
-    const members = await db.all('SELECT user_id,department_code FROM enterprise_members WHERE enterprise_id=?', [enterprise.id]);
-    return { enterprise, members, sessions: [] };
+    const members = await db.all(
+      `SELECT m.user_id,m.department_code,u.handle,u.email FROM enterprise_members m
+       JOIN platform_users u ON u.id=m.user_id WHERE m.enterprise_id=? ORDER BY u.handle`,
+      [enterprise.id]
+    );
+    const sessions = await db.all(
+      `SELECT s.id,s.state,s.client_id,u.handle AS client_handle,m.department_code,
+        s.currency,s.duration_seconds,s.gross_minor,s.created_at,s.started_at,s.ended_at
+       FROM enterprise_members m JOIN sessions s ON s.client_id=m.user_id
+       JOIN platform_users u ON u.id=s.client_id
+       WHERE m.enterprise_id=? ORDER BY s.created_at DESC LIMIT 500`,
+      [enterprise.id]
+    );
+    const departmentUsage = await db.all(
+      `SELECT m.department_code,COALESCE(SUM(s.duration_seconds),0) AS seconds_consumed,
+        COUNT(s.id) AS session_count
+       FROM enterprise_members m LEFT JOIN sessions s ON s.client_id=m.user_id
+       WHERE m.enterprise_id=? GROUP BY m.department_code ORDER BY m.department_code`,
+      [enterprise.id]
+    );
+    return { enterprise, members, sessions, departmentUsage };
   }
   const pending = await db.all(
     `SELECT u.id,u.handle,p.bio,p.rate_minor,p.currency,p.approval_status
@@ -662,7 +989,8 @@ async function listDashboard(user) {
     'SELECT id,actor_id,action,target_type,target_id,entry_hash,created_at FROM audit_log ORDER BY id DESC LIMIT 100',
     []
   );
-  return { pendingInterpreters: pending, activeSessions: active, audit };
+  const commissionBasisPoints = await getCommissionBasisPoints(db);
+  return { pendingInterpreters: pending, activeSessions: active, audit, commissionBasisPoints };
 }
 
 async function getRecap(userId, sessionId) {
@@ -679,6 +1007,7 @@ async function getRecap(userId, sessionId) {
     commissionMinor: String(session.commission_minor),
     interpreterMinor: String(session.interpreter_minor),
     currency: session.currency,
+    paymentModeLabel: '[SANDBOX / TEST MODE]',
     review: review || null,
   };
 }
@@ -708,12 +1037,24 @@ async function authorizeRoomToken(decoded, token) {
   if (!session || session.client_id !== decoded.clientId || session.interpreter_id !== decoded.interpreterId) {
     throw new PlatformError(401, 'Jeton de salle invalide', 'INVALID_ROOM_TOKEN');
   }
-  const expected = Buffer.from(session.room_token_hash, 'hex');
+  if (!['ESCROW_FUNDED', 'IN_PROGRESS'].includes(session.state)) {
+    throw new PlatformError(409, 'La session n’autorise pas encore la signalisation WebRTC', 'ROOM_STATE_BLOCKED');
+  }
+  if (decoded.sub !== decoded.clientId && decoded.sub !== decoded.interpreterId) {
+    throw new PlatformError(401, 'Jeton de salle invalide', 'INVALID_ROOM_TOKEN');
+  }
+  const tokenHash = crypto.createHash('sha256').update(token).digest('hex');
+  const storedToken = await db.get(
+    'SELECT token_hash FROM room_tokens WHERE session_id=? AND user_id=? AND token_hash=? AND expires_at>?',
+    [decoded.sessionId, decoded.sub, tokenHash, new Date().toISOString()]
+  );
+  if (!storedToken) throw new PlatformError(401, 'Jeton de salle invalide ou révoqué', 'INVALID_ROOM_TOKEN');
+  const expected = Buffer.from(storedToken.token_hash, 'hex');
   const actual = crypto.createHash('sha256').update(token).digest();
   if (expected.length !== actual.length || !crypto.timingSafeEqual(expected, actual)) {
     throw new PlatformError(401, 'Jeton de salle invalide', 'INVALID_ROOM_TOKEN');
   }
-  const userId = decoded.clientId === decoded.interpreterId ? null : decoded.clientId;
+  const userId = decoded.sub;
   const candidate = await db.get('SELECT id,handle,role FROM platform_users WHERE id=?', [userId]);
   const interpreter = await db.get('SELECT id,handle,role FROM platform_users WHERE id=?', [decoded.interpreterId]);
   const client = await db.get('SELECT id,handle,role FROM platform_users WHERE id=?', [decoded.clientId]);
@@ -777,7 +1118,7 @@ async function getNote(userId, sessionId) {
 function verifyRoomToken(token) {
   try {
     const decoded = jwt.verify(token, SESSION_SECRET);
-    if (!decoded || decoded.type !== 'room' || !decoded.sessionId || !decoded.clientId || !decoded.interpreterId) {
+    if (!decoded || decoded.type !== 'room' || !decoded.sub || !decoded.sessionId || !decoded.clientId || !decoded.interpreterId) {
       throw new Error('invalid room token');
     }
     return decoded;
@@ -791,18 +1132,26 @@ module.exports = {
   initialize,
   register,
   login,
+  getCurrentUser,
   searchInterpreters,
+  getAgentProfile,
   createIntent,
+  getIntent,
+  getWallet,
   simulateTopup,
   checkout,
   transitionSession,
   extendEscrow,
   completeSession,
+  issueRoomToken,
   submitReview,
   setPresence,
   setAvailability,
   listAvailability,
   approveInterpreter,
+  updateInterpreterRate,
+  addEnterpriseMember,
+  updateCommission,
   listDashboard,
   getRecap,
   getRoomState,

@@ -6,7 +6,11 @@ const legacyDb = require('./db');
 
 const DATABASE_URL = String(process.env.DATABASE_URL || '').trim();
 const usePostgres = Boolean(DATABASE_URL);
-const MIGRATION_VERSION = '0001_platform';
+const MIGRATIONS = [
+  { version: '0001_platform', file: '0001_platform.sql' },
+  { version: '0002_platform_settings', file: '0002_platform_settings.sql' },
+  { version: '0003_source_language', file: '0003_source_language.sql' },
+];
 const SQLITE_SCHEMA = [
   `CREATE TABLE IF NOT EXISTS platform_users (
     id TEXT PRIMARY KEY, handle TEXT NOT NULL UNIQUE, email TEXT NOT NULL UNIQUE,
@@ -56,8 +60,9 @@ const SQLITE_SCHEMA = [
   `CREATE TABLE IF NOT EXISTS session_intents (
     id TEXT PRIMARY KEY, client_id TEXT NOT NULL REFERENCES platform_users(id),
     interpreter_id TEXT NOT NULL REFERENCES interpreter_profiles(user_id),
-    mode TEXT NOT NULL CHECK (mode IN ('INSTANT','SCHEDULED')),
-    language_code TEXT NOT NULL REFERENCES languages(code), specialty_id TEXT REFERENCES specialties(id),
+    mode TEXT NOT NULL CHECK (mode IN ('SCHEDULED','INSTANT_OPI','INSTANT_VRI')),
+    source_language_code TEXT REFERENCES languages(code), language_code TEXT NOT NULL REFERENCES languages(code),
+    specialty_id TEXT REFERENCES specialties(id),
     starts_at TEXT, duration_seconds INTEGER NOT NULL CHECK (duration_seconds > 0),
     rate_minor INTEGER NOT NULL CHECK (rate_minor > 0), estimated_minor INTEGER NOT NULL CHECK (estimated_minor >= 0),
     currency TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'OPEN' CHECK (status IN ('OPEN','CHECKED_OUT')),
@@ -66,7 +71,7 @@ const SQLITE_SCHEMA = [
   `CREATE TABLE IF NOT EXISTS sessions (
     id TEXT PRIMARY KEY, intent_id TEXT NOT NULL UNIQUE REFERENCES session_intents(id),
     client_id TEXT NOT NULL REFERENCES platform_users(id), interpreter_id TEXT NOT NULL REFERENCES interpreter_profiles(user_id),
-    state TEXT NOT NULL CHECK (state IN ('REQUESTED','ESCROW_FUNDED','RINGING','IN_PROGRESS','COMPLETED')),
+    state TEXT NOT NULL CHECK (state IN ('REQUESTED','ESCROW_FUNDED','RINGING','IN_PROGRESS','COMPLETED','CANCELLED','DISPUTED')),
     rate_minor INTEGER NOT NULL CHECK (rate_minor > 0), currency TEXT NOT NULL, room_token_hash TEXT NOT NULL,
     started_at TEXT, ended_at TEXT, duration_seconds INTEGER NOT NULL DEFAULT 0 CHECK (duration_seconds >= 0),
     gross_minor INTEGER NOT NULL DEFAULT 0 CHECK (gross_minor >= 0),
@@ -74,6 +79,12 @@ const SQLITE_SCHEMA = [
     interpreter_minor INTEGER NOT NULL DEFAULT 0 CHECK (interpreter_minor >= 0),
     created_at TEXT NOT NULL DEFAULT (datetime('now'))
   )`,
+  `CREATE TABLE IF NOT EXISTS room_tokens (
+    id TEXT PRIMARY KEY, session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+    user_id TEXT NOT NULL REFERENCES platform_users(id) ON DELETE CASCADE,
+    token_hash TEXT NOT NULL UNIQUE, expires_at TEXT NOT NULL, created_at TEXT NOT NULL DEFAULT (datetime('now'))
+  )`,
+  `CREATE INDEX IF NOT EXISTS room_tokens_session_user_idx ON room_tokens (session_id,user_id,expires_at)`,
   `CREATE TABLE IF NOT EXISTS wallet_accounts (
     id TEXT PRIMARY KEY, user_id TEXT REFERENCES platform_users(id), currency TEXT NOT NULL,
     account_type TEXT NOT NULL CHECK (account_type IN ('AVAILABLE','ESCROW','PLATFORM')),
@@ -109,6 +120,9 @@ const SQLITE_SCHEMA = [
     session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
     user_id TEXT NOT NULL REFERENCES platform_users(id), body TEXT NOT NULL DEFAULT '',
     updated_at TEXT NOT NULL DEFAULT (datetime('now')), PRIMARY KEY (session_id,user_id)
+  )`,
+  `CREATE TABLE IF NOT EXISTS platform_settings (
+    key TEXT PRIMARY KEY, value TEXT NOT NULL, updated_at TEXT NOT NULL DEFAULT (datetime('now'))
   )`,
   `CREATE TABLE IF NOT EXISTS audit_log (
     id INTEGER PRIMARY KEY AUTOINCREMENT, actor_id TEXT REFERENCES platform_users(id),
@@ -161,17 +175,19 @@ function createPostgresAdapter(client) {
 
 async function init() {
   if (usePostgres) {
-    const migration = fs.readFileSync(path.join(__dirname, 'db', 'migrations', `${MIGRATION_VERSION}.sql`), 'utf8');
     const client = await pool.connect();
     try {
       await client.query('BEGIN');
       await client.query(`CREATE TABLE IF NOT EXISTS schema_migrations (
         version TEXT PRIMARY KEY, applied_at TIMESTAMPTZ NOT NULL DEFAULT now()
       )`);
-      const applied = await client.query('SELECT version FROM schema_migrations WHERE version = $1', [MIGRATION_VERSION]);
-      if (applied.rowCount === 0) {
-        await client.query(migration);
-        await client.query('INSERT INTO schema_migrations (version) VALUES ($1)', [MIGRATION_VERSION]);
+      for (const migration of MIGRATIONS) {
+        const applied = await client.query('SELECT version FROM schema_migrations WHERE version = $1', [migration.version]);
+        if (applied.rowCount === 0) {
+          const sql = fs.readFileSync(path.join(__dirname, 'db', 'migrations', migration.file), 'utf8');
+          await client.query(sql);
+          await client.query('INSERT INTO schema_migrations (version) VALUES ($1)', [migration.version]);
+        }
       }
       await client.query('COMMIT');
     } catch (error) {
@@ -184,22 +200,40 @@ async function init() {
   }
 
   await legacyDb.run('CREATE TABLE IF NOT EXISTS schema_migrations (version TEXT PRIMARY KEY, applied_at TEXT NOT NULL DEFAULT (datetime(\'now\')))');
-  const existing = await legacyDb.get('SELECT version FROM schema_migrations WHERE version=?', [MIGRATION_VERSION]);
-  if (existing) return;
-  await legacyDb.run('BEGIN IMMEDIATE');
-  try {
-    for (const statement of SQLITE_SCHEMA) await legacyDb.run(statement);
-    for (const [code, name] of [['en', 'English'], ['fr', 'French'], ['ht', 'Haitian Creole'], ['es', 'Spanish']]) {
-      await legacyDb.run('INSERT INTO languages (code,name) VALUES (?,?) ON CONFLICT(code) DO NOTHING', [code, name]);
+  const existing = await legacyDb.get('SELECT version FROM schema_migrations WHERE version=?', ['0001_platform']);
+  if (!existing) {
+    await legacyDb.run('BEGIN IMMEDIATE');
+    try {
+      for (const statement of SQLITE_SCHEMA) await legacyDb.run(statement);
+      for (const [code, name] of [['en', 'English'], ['fr', 'French'], ['ht', 'Haitian Creole'], ['es', 'Spanish']]) {
+        await legacyDb.run('INSERT INTO languages (code,name) VALUES (?,?) ON CONFLICT(code) DO NOTHING', [code, name]);
+      }
+      for (const [id, name] of [['medical', 'Medical'], ['legal', 'Legal'], ['business', 'Business'], ['support', 'Support']]) {
+        await legacyDb.run('INSERT INTO specialties (id,name) VALUES (?,?) ON CONFLICT(id) DO NOTHING', [id, name]);
+      }
+      await legacyDb.run('INSERT INTO schema_migrations (version) VALUES (?)', ['0001_platform']);
+      await legacyDb.run('COMMIT');
+    } catch (error) {
+      await legacyDb.run('ROLLBACK');
+      throw error;
     }
-    for (const [id, name] of [['medical', 'Medical'], ['legal', 'Legal'], ['business', 'Business'], ['support', 'Support']]) {
-      await legacyDb.run('INSERT INTO specialties (id,name) VALUES (?,?) ON CONFLICT(id) DO NOTHING', [id, name]);
+  }
+  await legacyDb.run(
+    `CREATE TABLE IF NOT EXISTS platform_settings (
+      key TEXT PRIMARY KEY, value TEXT NOT NULL, updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+    )`
+  );
+  await legacyDb.run('INSERT INTO schema_migrations (version) VALUES (?) ON CONFLICT(version) DO NOTHING', ['0002_platform_settings']);
+  const sourceLanguageMigration = await legacyDb.get(
+    'SELECT version FROM schema_migrations WHERE version=?',
+    ['0003_source_language']
+  );
+  if (!sourceLanguageMigration) {
+    const intentColumns = await legacyDb.all('PRAGMA table_info(session_intents)');
+    if (!intentColumns.some((column) => column.name === 'source_language_code')) {
+      await legacyDb.run('ALTER TABLE session_intents ADD COLUMN source_language_code TEXT REFERENCES languages(code)');
     }
-    await legacyDb.run('INSERT INTO schema_migrations (version) VALUES (?)', [MIGRATION_VERSION]);
-    await legacyDb.run('COMMIT');
-  } catch (error) {
-    await legacyDb.run('ROLLBACK');
-    throw error;
+    await legacyDb.run('INSERT INTO schema_migrations (version) VALUES (?)', ['0003_source_language']);
   }
 }
 
