@@ -85,8 +85,25 @@ async function testServerIntegrity() {
     record('Headers anti-cache stricts présents', antiCacheOk, `Cache-Control="${res.headers['cache-control']}"`);
 
     const homeRes = await httpGet('/');
-    const homeAntiCacheOk = (homeRes.headers['cache-control'] || '').toLowerCase().includes('no-store');
-    record('Headers anti-cache appliqués sur la route frontend "/"', homeAntiCacheOk, `Cache-Control="${homeRes.headers['cache-control']}"`);
+    const homeCacheControl = (homeRes.headers['cache-control'] || '').toLowerCase();
+    const homeAntiCacheOk = ['no-cache', 'no-store', 'must-revalidate'].every((directive) => homeCacheControl.includes(directive));
+    record('Header HTTP anti-cache strict sur la route frontend "/"', homeAntiCacheOk,
+      `Cache-Control="${homeRes.headers['cache-control']}"`);
+
+    const rootUsesMarketplaceV2 = homeRes.status === 200
+      && homeRes.body.includes('id="marketplace-app"')
+      && homeRes.body.includes('/marketplace.js');
+    const legacyMarkers = [
+      "L'interprétation critique et le pont financier",
+      'Forfaits HTG 250 / 450 / 650',
+      '[À FOURNIR]',
+      '[À RENSEIGNER]',
+      '[À DÉFINIR]',
+    ];
+    const legacyContentAbsent = legacyMarkers.every((marker) => !homeRes.body.includes(marker));
+    record('Route frontend "/" sert le shell v2 sans HTML legacy',
+      rootUsesMarketplaceV2 && legacyContentAbsent,
+      `status=${homeRes.status}, marketplaceV2=${rootUsesMarketplaceV2}, legacyAbsent=${legacyContentAbsent}`);
   } catch (err) {
     record('Serveur HTTP 200 sur le port ' + PORT, false, err.message);
     record('Headers anti-cache stricts présents', false, 'non vérifiable — serveur injoignable');
