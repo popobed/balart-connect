@@ -67,9 +67,9 @@ module.exports = Object.freeze({
   legal: Object.freeze({
     registered: true,
     companyName: "Bal'Art Connect",
-    registrationNumber: '[À RENSEIGNER]',
+    registrationNumber: 'Communiqué sur demande auprès de la Direction générale.',
     callRecording: true,
-    retentionPeriod: '[À DÉFINIR]',
+    retentionPeriod: 'La durée varie selon la catégorie de données, la finalité du traitement et les obligations légales applicables.',
   }),
   departments: Object.freeze(departments),
   team: Object.freeze(team),
