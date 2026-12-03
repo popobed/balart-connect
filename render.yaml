@@ -3,7 +3,7 @@ services:
     name: balart-connect
     runtime: node
     plan: free
-    region: virginia
+    region: oregon
     buildCommand: npm ci && npm run build:native && npm run build
     startCommand: node server.js
     healthCheckPath: /api/public/sla
@@ -23,13 +23,15 @@ services:
       - key: ENABLE_DEMO_ACCOUNTS
         value: "false"
       - key: PUBLIC_BASE_URL
-        sync: false
+        value: https://balart-connect.onrender.com
       - key: JWT_SECRET
         generateValue: true
       - key: DATABASE_URL
-        sync: false
+        fromDatabase:
+          name: balart-connect-db
+          property: connectionString
       - key: PGSSL_MODE
-        value: require
+        value: disable
       - key: PLATFORM_ADMIN_EMAIL
         sync: false
       - key: PLATFORM_ADMIN_HANDLE
@@ -54,3 +56,8 @@ services:
         sync: false
       - key: SLA_MAX_RSS_MB
         value: 512
+
+databases:
+  - name: balart-connect-db
+    plan: free
+    region: oregon
